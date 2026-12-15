@@ -7227,7 +7227,7 @@
       <xs:group ref="Workbook-Thumbnails-G"/>
       <xs:group ref="Shapes-G"/>
       <xs:group ref="Workbook-ReferencedExtensions-G"/>
-      <xs:group ref="Workbook-ExplainData-G"/>
+      <xs:group minOccurs="0" ref="Workbook-ExplainData-G"/>
       <xs:group minOccurs="0" ref="Workbook-DataOrientation-G"/>
       <xs:group minOccurs="0" ref="Workbook-TabAgentConfig-G"/>
       <xs:group minOccurs="0" ref="Workbook-AcceleratorDetails-G"/>
