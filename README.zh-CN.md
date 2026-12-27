@@ -4,15 +4,28 @@
   <img src="https://raw.githubusercontent.com/aidatacooper/cwtwb/main/docs/assets/readme/logo.png" alt="Datacooper logo" width="220" />
 </p>
 
-> 面向可复现 `.twb` / `.twbx` 生成、验证与迁移的 Tableau 工作簿工程层。
+> 用 Python 或 MCP 客户端生成可在 Tableau Desktop 中继续编辑的工作簿。
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/aidatacooper/cwtwb/main/docs/assets/readme/hero.png" alt="cwtwb hero image" width="1200" />
 </p>
 
-**cwtwb** 是一个 Python 工具包和 Model Context Protocol（MCP）服务器，用来通过代码或 Agent 工具调用构建 Tableau Desktop 工作簿。
+[English](README.md) · [运行 CSV 示例](docs/guide.zh-CN.md#python-api) · [133 个实战案例](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133) · [更新日志](CHANGELOG.md#unreleased)
 
-它的定位是 **workbook engineering layer**，不是对话式分析 Agent。重点是可复现、可检查，以及在本地工作流、脚本和 CI 中安全自动化。
+**cwtwb** 可以将数据和图表配置写入原生 `.twb` 和 `.twbx` 文件。通过 Python 脚本或 AI 助手创建工作表、配置仪表板联动，并校验保存后的工作簿。
+
+## 从实际工作簿学习
+
+| 想实现的功能 | Workout Wednesday 源码 |
+| --- | --- |
+| 分析同一订单中的商品组合 | [2018-W14](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133/cases/2018-W14) |
+| 用日历选区联动区域销售 | [2019-W02](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133/cases/2019-W02) |
+| 在趋势图和雷达图页面之间导航 | [2019-W07](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133/cases/2019-W07) |
+| 用背景图对齐棒球落点密度图 | [2026-W48](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133/cases/2026-W48) |
+
+**133 题**均已在本地重建并通过各自的 Python 检查。另一次 Desktop 与 Cloud 终验中，**130 题通过，3 题因平台要求未纳入**。每题公开构建脚本、验证脚本和输入校验值，重建时需自行准备有权使用的数据。
+
+如需使用新的提示字段、布局与地图接口，请按[已验证源码版本](docs/guide.zh-CN.md#python-api)安装。下方安装说明也涵盖较早的发行版。
 
 ### 设计工作流参考
 
@@ -35,7 +48,6 @@ cwtwb 与 Adam Mico、Salesforce、Tableau 均无隶属关系。
 [![Source](https://img.shields.io/badge/Source-GitHub-181717?style=flat-square)](https://github.com/aidatacooper/cwtwb)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-green?style=flat-square)](https://github.com/aidatacooper/cwtwb/blob/main/LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square)](https://www.python.org/)
-开发分支新增仪表板导航图片、共享筛选和区域注释，修复自定义提示字段与图层绑定不一致的问题。详见[未发布变更](CHANGELOG.md#unreleased)和[提示字段回归示例](tests/test_custom_tooltip_instance.py)。
 
 ## Star History
 

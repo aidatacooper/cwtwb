@@ -4,6 +4,49 @@
 
 ## Python API
 
+### 用两行 CSV 数据生成可编辑的工作簿
+
+使用 Python 3.12 新建虚拟环境并安装 Git。下面的命令锁定 WOW 基准库使用的源码提交。请在空目录运行，示例会写入 `orders.csv` 和 `orders.twb`。
+
+```sh
+python -m pip install "git+https://github.com/aidatacooper/cwtwb.git@e4328dee326d842ef9b12fc2f1a0f682ad97578f"
+```
+
+```python
+from pathlib import Path
+from cwtwb import TWBEditor
+
+orders = Path("orders.csv").resolve()
+orders.write_text("Item,Note,Units\nA,First,6\nB,Second,9\n", encoding="utf-8")
+
+book = TWBEditor("")
+book.clear_worksheets()
+book.set_csv_connection(str(orders))
+book.add_worksheet("Orders")
+book.configure_chart("Orders", mark_type="Bar", rows=["Item"],
+                     columns=["SUM(Units)"], tooltip=["Note"])
+book.configure_custom_tooltip("Orders", [{"text": "Order: "}, {"field": "Note"}])
+book.set_worksheet_caption("Orders", "Units by item")
+book.save("orders.twb")
+```
+
+在 Tableau Desktop 打开 **Orders** 工作表，预期 A 为 6、B 为 9。悬停 A 检查是否显示 **Order: First**。TWB 通过绝对路径引用 CSV，移动文件后需要重新连接。实际提示效果要在 Tableau 中确认。
+
+### 原生工作簿控件
+
+下列 Python 方法也有同名的 MCP 工具。使用 MCP 时先配置当前工作簿，再按参数名传值，无需传入 Python 编辑器对象。
+
+| 方法 | 使用场景 |
+| --- | --- |
+| `configure_custom_tooltip` | 先把字段放到提示架，再在文本片段中传入不带方括号的字段名。多图层用 `pane_index` 选择目标窗格。 |
+| `set_worksheet_caption` · `set_field_label_style` | 用 `runs` 设置分段说明文字，单独控制字段标签的字体、颜色和对齐。 |
+| `add_shared_filter` · `set_computed_sort` | 跨视图共享筛选条件，或按度量排序。分别检查选择和清空后的结果。 |
+| `add_area_annotation` | 指定横纵轴，按数据坐标标注区域。 |
+| `add_background_image` · `configure_density_palette` | 将图片四边与坐标范围对齐，先核对已知位置，再解读密度。 |
+| `enable_automatic_phone_layout` | 设置默认工作表高度，通过 `worksheet_heights` 覆盖单张表。在窄屏预览中检查是否裁切。 |
+
+[提示字段回归测试](../tests/test_custom_tooltip_instance.py)核对文本片段是否引用当前窗格中的正确字段。参数默认值见 [MCP 实现](../src/cwtwb/mcp/tools_workbook.py)。
+
 ### 作为 Python Library 使用
 
 使用 `TWBEditor(...)` 从模板开始并重建 workbook 内容。需要保留现有 worksheets 和 dashboards，并在原地重新配置某个 sheet 时，使用 `TWBEditor.open_existing(...)`。

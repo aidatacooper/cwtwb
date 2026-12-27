@@ -4,6 +4,49 @@ This page collects the detailed documentation that does not belong in the README
 
 ## Python API
 
+### From two CSV rows to an editable workbook
+
+Use a fresh virtual environment with Python 3.12 and Git. This pins the source used for the WOW benchmark. Run the example in an empty folder because it writes `orders.csv` and `orders.twb`.
+
+```sh
+python -m pip install "git+https://github.com/aidatacooper/cwtwb.git@e4328dee326d842ef9b12fc2f1a0f682ad97578f"
+```
+
+```python
+from pathlib import Path
+from cwtwb import TWBEditor
+
+orders = Path("orders.csv").resolve()
+orders.write_text("Item,Note,Units\nA,First,6\nB,Second,9\n", encoding="utf-8")
+
+book = TWBEditor("")
+book.clear_worksheets()
+book.set_csv_connection(str(orders))
+book.add_worksheet("Orders")
+book.configure_chart("Orders", mark_type="Bar", rows=["Item"],
+                     columns=["SUM(Units)"], tooltip=["Note"])
+book.configure_custom_tooltip("Orders", [{"text": "Order: "}, {"field": "Note"}])
+book.set_worksheet_caption("Orders", "Units by item")
+book.save("orders.twb")
+```
+
+Open the **Orders** worksheet in Tableau Desktop. Expect A = 6 and B = 9. Hover over A to check for **Order: First**. The TWB references the CSV by absolute path. If you move the files, reconnect the CSV. Local schema checks cannot confirm a rendered tooltip.
+
+### Native workbook controls
+
+The following Python methods also have matching MCP tools. In an MCP session, configure the workbook first and pass the named arguments without the Python editor object.
+
+| Method | When to use it |
+| --- | --- |
+| `configure_custom_tooltip` | Add the field to the tooltip shelf first. Use the bare field name in a run and set `pane_index` for layered marks. |
+| `set_worksheet_caption` · `set_field_label_style` | Use `runs` for formatted captions. Field labels have their own font, color and alignment. |
+| `add_shared_filter` · `set_computed_sort` | Share a filter across views or rank a dimension by a measure. Check both selection and reset. |
+| `add_area_annotation` | Identify the axes and specify bounds in data coordinates. |
+| `add_background_image` · `configure_density_palette` | Match image edges to the X and Y ranges. Check a known point before interpreting density. |
+| `enable_automatic_phone_layout` | Set a default sheet height and override individual sheets with `worksheet_heights`. Preview on a narrow screen. |
+
+The [tooltip regression test](../tests/test_custom_tooltip_instance.py) checks that the tooltip run references the correct field in the pane. See the [MCP implementations](../src/cwtwb/mcp/tools_workbook.py) for parameter defaults.
+
 ### Dynamic sets, compound colors and native reference bands
 
 `add_set("Selected", "Dynamic dimension", use_all=True)` selects the live
