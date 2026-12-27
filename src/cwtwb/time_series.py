@@ -5,6 +5,44 @@ from lxml import etree
 PERIOD_TYPES = {"year", "quarter", "month", "week", "day", "hour", "minute", "second"}
 
 
+def calendar_members(datatype, lower, upper, default, unit, step):
+    """Materialize a bounded calendar with a stable anchor for Desktop list sliders."""
+    import calendar
+    from datetime import date, datetime, timedelta
+
+    def parse(value):
+        if not isinstance(value, str) or value[:1] != "#" or value[-1:] != "#":
+            raise ValueError("period_type requires #ISO# lower, upper and default literals")
+        inner = value[1:-1]
+        return date.fromisoformat(inner) if datatype == "date" else datetime.fromisoformat(inner)
+
+    start, end = parse(lower), parse(upper)
+    if start > end or getattr(start, "tzinfo", None) or getattr(end, "tzinfo", None):
+        raise ValueError("period_type requires an ordered local calendar")
+    members = []
+    stamp = start
+    while stamp <= end:
+        if len(members) >= 10000:
+            raise ValueError("period_type lists support at most 10000 entries")
+        members.append(f"#{stamp}#")
+        n = step * len(members)
+        try:
+            if unit in {"year", "quarter", "month"}:
+                months = n * {"year": 12, "quarter": 3, "month": 1}[unit]
+                years, index = divmod(start.month - 1 + months, 12)
+                if start.year + years > 9999:
+                    break
+                last = calendar.monthrange(start.year + years, index + 1)[1]
+                stamp = start.replace(year=start.year + years, month=index + 1, day=min(start.day, last))
+            else:
+                stamp = start + timedelta(**{unit + "s": n})
+        except OverflowError:
+            break
+    if default not in members:
+        raise ValueError("period_type default must be a member of the calendar")
+    return members
+
+
 def configure_worksheet_time_series(
     editor,
     worksheet_name: str,

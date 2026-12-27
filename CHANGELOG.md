@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Native worksheet captions, field label styles, computed sorts, area annotations,
+  shared filters and custom tooltip runs in the editor and workbook MCP tools.
+- Dashboard image and navigation assets, automatic phone layouts, geographic
+  layers, background images and density palettes.
+
+### Fixed
+
+- Bind custom tooltip fields to their actual pane instances. Preserve field
+  identity when filters and overrides share names across data sources.
+- Keep map configuration, date periods and native sort settings consistent
+  during workbook generation. Regression tests use small synthetic inputs.
+
 ## [0.29.0a4] - 2026-11-14
 
 ### Fixed

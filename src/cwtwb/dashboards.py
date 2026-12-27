@@ -95,6 +95,7 @@ VALID_LAYOUT_NODE_TYPES = {
     "navigation_button",
     "empty",
     "web",
+    "bitmap",
 }
 
 LAYOUT_DOCUMENT_WRAPPER_KEY = "layout_schema"
@@ -252,6 +253,11 @@ def _normalize_dashboard_layout_node(node: dict[str, Any], path: str) -> dict[st
     else:
         normalized["type"] = node_type
 
+    if node_type == "navigation_button" and "tooltip_text" in normalized and not isinstance(normalized["tooltip_text"], str):
+        raise ValueError("Navigation tooltip_text requires a string")
+    if node_type == "bitmap" or (node_type == "navigation_button" and "data_base64" in normalized):
+        from .layout import decode_dashboard_image
+        decode_dashboard_image(normalized.get("data_base64"))
     if node_type == "web":
         from .layout import validate_web_url
 
@@ -531,9 +537,13 @@ def add_dashboard_action(
     target_sheets: list[str] | None = None,
     target_dashboard: str = "",
     target_web_zone: str | None = None,
+    single_select: bool = False,
+    action_scope: str = "dashboard",
 ) -> str:
     """Add an action; target_web_zone names a web layout node on this dashboard.
 
+    A filter can require one selected mark with single_select=True.
+    action_scope chooses a dashboard, worksheet, or datasource source.
     Omit target_web_zone to retain Tableau's default URL destination.
     The named web zone must already exist; its generated ID is resolved here.
     """
@@ -545,6 +555,19 @@ def add_dashboard_action(
             f"Unsupported action_type '{action_type}'. Use '{supported}'."
         )
 
+    if not isinstance(single_select, bool):
+        raise ValueError("single_select must be a boolean")
+    if single_select and (normalized_type != "filter" or event_type != "on-select"):
+        raise ValueError("single_select requires a select filter action")
+    if action_scope not in ("dashboard", "worksheet", "datasource"):
+        raise ValueError("action_scope must be dashboard, worksheet, or datasource")
+    if action_scope != "dashboard":
+        if normalized_type not in {"highlight", "filter"}:
+            raise ValueError("Only filter or highlight actions support non-dashboard scope")
+        if not source_sheet or not target_sheet or source_sheets is not None or target_sheets is not None or target_dashboard:
+            raise ValueError("Scoped actions require individual source and target worksheets")
+        if action_scope == "datasource" and normalized_type != "filter":
+            raise ValueError("Datasource scope requires filter")
     if target_dashboard and normalized_type != "filter":
         raise ValueError("target_dashboard is supported only for filter actions")
     if normalized_type == "filter" and clear_behavior not in {"keep-current", "show-all", "show-none"}:
@@ -673,14 +696,19 @@ def add_dashboard_action(
     activation_el.set("type", event_type if event_type != "on-select" else "on-select")
 
     source_el = etree.SubElement(action_el, "source")
-    source_el.set("dashboard", dashboard_name)
-    source_el.set("type", "sheet")
-    if source_sheets is None:
-        source_el.set("worksheet", source_sheet)
+    if action_scope == "datasource":
+        source_el.set("type", "datasource")
+        source_el.set("datasource", editor._datasource.get("name", ""))
     else:
-        for name in dashboard_sheets:
-            if name not in source_sheets:
-                etree.SubElement(source_el, "exclude-sheet", name=name)
+        if action_scope == "dashboard":
+            source_el.set("dashboard", dashboard_name)
+        source_el.set("type", "sheet")
+        if source_sheets is None:
+            source_el.set("worksheet", source_sheet)
+        else:
+            for name in dashboard_sheets:
+                if name not in source_sheets:
+                    etree.SubElement(source_el, "exclude-sheet", name=name)
 
     if normalized_type == "parameter":
         _ensure_parameter_action_manifest(editor)
@@ -704,10 +732,12 @@ def add_dashboard_action(
         _configure_filter_action(
             editor,
             action_el,
-            dashboard_name,
+            dashboard_name if action_scope == "dashboard" else resolved_target,
             action_caption,
             fields,
-            exclude_sheets,
+            exclude_sheets if action_scope == "dashboard" else [],
+            single_select=single_select,
+            scoped=action_scope != "dashboard",
             field_mappings=field_mappings,
             target_sheet=resolved_target,
             target_dashboard=target_dashboard,
@@ -716,9 +746,9 @@ def add_dashboard_action(
     elif normalized_type == "highlight":
         _configure_highlight_action(
             action_el,
-            dashboard_name,
+            dashboard_name if action_scope == "dashboard" else resolved_target,
             fields,
-            exclude_sheets,
+            exclude_sheets if action_scope == "dashboard" else [],
         )
     elif normalized_type == "url":
         if web_zone_id is not None:
@@ -1043,6 +1073,8 @@ def _configure_filter_action(
     target_sheet: str = "",
     target_dashboard: str = "",
     clear_behavior: str = "keep-current",
+    single_select: bool = False,
+    scoped: bool = False,
 ) -> None:
     """Populate XML for a filter action, including link payload and command params."""
 
@@ -1062,7 +1094,7 @@ def _configure_filter_action(
             source_ref = f"[{ds_name}].{source_ci.column_local_name}" if field_mappings else source_ci.column_local_name
             field_expressions.append(f"{encoded_ds}.{encoded_col}~s0=<{source_ref}~na>")
 
-        destination = quote(target_dashboard) if target_dashboard else (quote(target_sheet) if field_mappings else dashboard_name)
+        destination = quote(target_dashboard) if target_dashboard else (quote(target_sheet) if field_mappings or scoped else dashboard_name)
         expr_str = f"tsl:{destination}?" + "&".join(field_expressions)
         link_el.set("expression", expr_str)
         link_el.set("include-null", "true")
@@ -1071,6 +1103,8 @@ def _configure_filter_action(
 
     cmd_el = etree.SubElement(action_el, "command")
     cmd_el.set("command", "tsc:tsl-filter")
+    if single_select:
+        etree.SubElement(cmd_el, "param", name="single-select", value="")
 
     if exclude_sheets and not field_mappings and not target_dashboard:
         param_ex = etree.SubElement(cmd_el, "param")
@@ -1208,10 +1242,18 @@ class DashboardsMixin:
         from .device_layouts import copy_default_device_layout
         return copy_default_device_layout(self, dashboard_name, device_name)
 
-    def enable_automatic_phone_layout(self, dashboard_name: str, worksheet_height: int = 280) -> str:
-        """Generate an automatic phone stack from the default dashboard objects."""
+    def enable_automatic_phone_layout(
+        self,
+        dashboard_name: str,
+        worksheet_height: int = 280,
+        worksheet_heights: dict[str, int | None] | None = None,
+    ) -> str:
+        """Generate a phone stack. A height of None omits that sheet on Phone."""
         from .device_layouts import enable_automatic_phone_layout
-        return enable_automatic_phone_layout(self, dashboard_name, worksheet_height)
+
+        return enable_automatic_phone_layout(
+            self, dashboard_name, worksheet_height, worksheet_heights
+        )
 
     def _remove_existing_dashboard(self, dashboard_name: str) -> None:
         """Remove any existing dashboard/window entries with the same name."""
@@ -1255,19 +1297,35 @@ class DashboardsMixin:
         layout: str | dict = "auto",
         worksheet_names: Optional[list[str]] = None,
     ) -> str:
-        """Create a dashboard and arrange worksheets."""
+        """Use sizing_mode=range with min_width and min_height, or automatic for unbounded sizing.
+
+        A navigation_button node can use data_base64 for a packaged PNG/JPEG
+        with optional tooltip_text and target_dashboard. Save as .twbx.
+        """
         worksheet_names = worksheet_names or []
 
         for ws_name in worksheet_names:
             self._find_worksheet(ws_name)
 
         layout_dict = resolve_dashboard_layout(layout, worksheet_names)
+        sizing = layout_dict.get("sizing_mode", "fixed")
+        if sizing not in ("fixed", "automatic", "range"):
+            raise ValueError("Unsupported dashboard sizing")
+        if sizing == "range":
+            for axis, maximum in (("width", width), ("height", height)):
+                minimum = layout_dict.get("min_" + axis)
+                if any(type(bound) is not int or bound < 1 for bound in (minimum, maximum)) or minimum > maximum:
+                    raise ValueError(f"Invalid dashboard range for {axis}")
         from .layout import validate_set_controls
         validate_set_controls(layout_dict, self)
 
         # Guided authoring can refine a dashboard more than once. Replace any
         # existing dashboard/window pair with the same name so Tableau never
         # sees duplicate dashboard identities.
+        # Retain the dashboard window's identity for existing incoming navigation.
+        previous_id = next((n.find("simple-id").get("uuid")
+            for n in self.root.findall("windows/window[@class='dashboard']")
+            if n.get("name") == dashboard_name and n.find("simple-id") is not None), None)
         self._remove_existing_dashboard(dashboard_name)
 
         dashboards = self.root.find("dashboards")
@@ -1296,11 +1354,12 @@ class DashboardsMixin:
         etree.SubElement(db, "style")
 
         size_el = etree.SubElement(db, "size")
-        size_el.set("maxheight", str(height))
-        size_el.set("maxwidth", str(width))
-        size_el.set("minheight", str(height))
-        size_el.set("minwidth", str(width))
-        size_el.set("sizing-mode", "fixed")
+        if sizing in ("fixed", "range"):
+            for axis, pixels in (("height", height), ("width", width)):
+                size_el.set("max" + axis, str(pixels))
+                minimum = layout_dict["min_" + axis] if sizing == "range" else pixels
+                size_el.set("min" + axis, str(minimum))
+        size_el.set("sizing-mode", sizing)
 
         zones = etree.SubElement(db, "zones")
 
@@ -1331,6 +1390,10 @@ class DashboardsMixin:
             worksheet_names=(worksheet_names or []),
             worksheet_options=worksheet_options,
         )
+        if previous_id:
+            target = next(n for n in self.root.findall("windows/window[@class='dashboard']")
+                          if n.get("name") == dashboard_name)
+            target.find("simple-id").set("uuid", previous_id)
         return f"Created dashboard '{dashboard_name}'"
 
     def add_dashboard_extension(
@@ -1350,13 +1413,16 @@ class DashboardsMixin:
         target_parameters: list[str] | None = None,
         caption_shown: str = "Hide", caption_hidden: str = "Show",
         initially_hidden: bool = False, position: dict | None = None,
+        use_default_icons: bool = False,
     ) -> str:
-        """Add a native show/hide button for a shared floating sheet container.
+        """Add a native show/hide button with text or Tableau's default icons.
 
         Position uses dashboard pixels. Targets must all occupy one non-root
         layout-flow container; no parameter or filter action substitutes for
         the native button event.
         """
+        if not isinstance(use_default_icons, bool):
+            raise ValueError("use_default_icons must be a boolean")
         target_worksheets = target_worksheets or []
         target_parameters = target_parameters or []
         if not target_worksheets and not target_parameters:
@@ -1411,8 +1477,12 @@ class DashboardsMixin:
             zone.set(key, str(round(value / (width if key in ("x", "w") else height) * 100000)))
         button = etree.SubElement(zone, "button", {"action": "", "button-type": "text", "active-visual-state-index": "1" if initially_hidden else "0"})
         etree.SubElement(button, "toggle-action").text = f'tabdoc:toggle-button-click-action window-id="{window.find("simple-id").get("uuid")}" zone-id="{zone_id}" zone-ids=[{container.get("id")}]'
+        if use_default_icons:
+            button.attrib.pop("button-type")
         for caption in (caption_shown, caption_hidden):
             state = etree.SubElement(button, "button-visual-state")
+            if use_default_icons:
+                continue
             etree.SubElement(state, "caption").text = str(caption)
             etree.SubElement(state, "button-caption-font-style", fontname="Tableau Medium", fontsize="9")
         if initially_hidden:
@@ -1476,6 +1546,8 @@ class DashboardsMixin:
         target_sheets: list[str] | None = None,
         target_dashboard: str = "",
         target_web_zone: str | None = None,
+        single_select: bool = False,
+        action_scope: str = "dashboard",
     ) -> str:
         """Add an action, optionally targeting a web layout node by name."""
         return add_dashboard_action(
@@ -1498,6 +1570,8 @@ class DashboardsMixin:
             target_sheets=target_sheets,
             target_dashboard=target_dashboard,
             target_web_zone=target_web_zone,
+            single_select=single_select,
+            action_scope=action_scope,
         )
 
     def add_dashboard_set_action(

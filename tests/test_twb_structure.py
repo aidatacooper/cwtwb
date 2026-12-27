@@ -213,17 +213,18 @@ class TestBarChart:
         with pytest.raises(TWBValidationError, match="XSD validation"):
             validate_workbook_file(output)
 
-    def test_saved_file_validation_allows_known_tableau_tail_warning(self, editor, tmp_path):
+    def test_saved_file_validates_without_optional_explain_data(self, editor, tmp_path):
         editor.add_worksheet("Sales")
         editor.configure_chart("Sales", mark_type="Bar",
                               rows=["Category"], columns=["SUM(Sales)"])
 
-        output = tmp_path / "valid_with_known_tail_warning.twb"
+        output = tmp_path / "valid_without_explain_data.twb"
         editor.save(output)
 
         result = validate_workbook_file(output)
         assert result.errors == []
-        assert result.compatibility_only is True
+        assert result.schema_available and result.valid
+        assert result.compatibility_warnings == []
 
     def test_bar_with_color(self, editor):
         editor.add_worksheet("ColorBar")

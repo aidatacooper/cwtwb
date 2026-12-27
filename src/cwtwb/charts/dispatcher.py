@@ -104,6 +104,7 @@ TABLEAU_MARK_CLASSES: frozenset[str] = frozenset({
     "Text",
     "Map",
     "Multipolygon",
+    "Heatmap",  # Native class when authored directly in layered panes
 })
 
 # Friendly aliases → underlying Tableau mark class.

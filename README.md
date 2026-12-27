@@ -38,6 +38,7 @@ The `cw` in `cwtwb` comes from `Cooper Wenhua`.
 [![License](https://img.shields.io/badge/License-AGPL--3.0-green?style=flat-square)](https://github.com/aidatacooper/cwtwb/blob/main/LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square)](https://www.python.org/)
 
+The development branch adds native dashboard navigation images, shared filters, area annotations and pane-aware tooltips. See the [unreleased changes](CHANGELOG.md#unreleased) and [tooltip regression example](tests/test_custom_tooltip_instance.py).
 
 ## Star History
 

@@ -10,6 +10,22 @@ from lxml import etree
 logger = logging.getLogger(__name__)
 
 
+def decode_dashboard_image(value: Any) -> tuple[str, bytes]:
+    """Accept image bytes only. Package names are content addressed."""
+    import base64
+    import hashlib
+    if not isinstance(value, str) or not value:
+        raise ValueError("bitmap requires data_base64")
+    raw = base64.b64decode(value, validate=True)
+    if raw.startswith(b"\x89PNG\r\n\x1a\n") and raw[12:16] == b"IHDR" and raw[-8:-4] == b"IEND":
+        ext = "png"
+    elif raw.startswith(b"\xff\xd8\xff") and raw.endswith(b"\xff\xd9"):
+        ext = "jpg"
+    else:
+        raise ValueError("bitmap supports PNG and JPEG data")
+    return f"Image/{hashlib.sha256(raw).hexdigest()}.{ext}", raw
+
+
 def validate_web_url(url: Any) -> str:
     """Validate a Web Page URL before replacing an existing dashboard."""
     from urllib.parse import urlsplit
@@ -31,6 +47,7 @@ def _coerce_text_run(run: dict[str, Any]) -> dict[str, Any]:
     res = {
         "text": str(run.get("text", "")),
         "bold": bool(run.get("bold", False)),
+        "italic": bool(run.get("italic", False)),
         "font_size": str(run.get("font_size", "12")),
         "font_color": str(run.get("font_color", "#111e29")),
         "font_alignment": str(run.get("font_alignment", "1")),
@@ -60,6 +77,10 @@ class FlexNode:
         self.url = d.get("url")
         if self.type == "web":
             validate_web_url(self.url)
+        self.tooltip_text = d.get("tooltip_text")
+        self.bitmap = None
+        if self.type == "bitmap" or (self.type == "navigation_button" and "data_base64" in d):
+            self.bitmap = decode_dashboard_image(d.get("data_base64"))
         self.text_content = d.get("text", "")
         self.font_size = d.get("font_size", "12")
         self.font_color = d.get("font_color", "#111e29")
@@ -79,6 +100,9 @@ class FlexNode:
         if self.pane_index is not None and (isinstance(self.pane_index, bool) or not isinstance(self.pane_index, int) or self.pane_index < 1):
             raise ValueError("pane_index must be a positive integer")
         self.show_title = d.get("show_title", True)
+        self.show_caption = d.get("show_caption", False)
+        if not isinstance(self.show_caption, bool):
+            raise ValueError("show_caption must be a boolean")
         self.show_apply = d.get("show_apply")
         self.values = d.get("values")
         self.show_all = d.get("show_all")
@@ -243,6 +267,8 @@ def render_flex_node(
             zone.set("name", node.name)
         if not node.show_title:
             zone.set("show-title", "false")
+        if node.show_caption:
+            zone.set("show-caption", "true")
         
         fit = getattr(node, "fit", None)
         if fit:
@@ -273,6 +299,17 @@ def render_flex_node(
         _render_navigation_button(node, zone, context)
     elif node.type == "empty":
         _render_empty(node, zone)
+    elif node.type == "bitmap":
+        editor = context.get("editor")
+        if editor is None:
+            raise ValueError("A bitmap needs an editor context")
+        key, raw = node.bitmap
+        if not hasattr(editor, "_dashboard_images"):
+            editor._dashboard_images = {}
+        editor._dashboard_images[key] = raw
+        zone.set("type-v2", "bitmap")
+        zone.set("param", key)
+        zone.set("is-scaled", "1")
     elif node.type == "web":
         zone.set("type-v2", "web")
         zone.set("param", node.url)
@@ -416,6 +453,8 @@ def _render_text(node: FlexNode, zone: etree._Element, context: dict[str, Any]) 
     if node.text_runs:
         for text_run in node.text_runs:
             run = etree.SubElement(formatted_text, "run")
+            if text_run.get("italic"):
+                run.set("italic", "true")
             if text_run.get("bold"):
                 run.set("bold", "true")
             run.set("fontalignment", str(text_run.get("font_alignment", "1")))
@@ -456,7 +495,7 @@ def _render_navigation_button(
     zone: etree._Element,
     context: dict[str, Any],
 ) -> None:
-    """Render a text navigation button targeting another dashboard."""
+    """Render a text or embedded-image navigation button."""
 
     editor = context.get("editor")
     if editor is None:
@@ -491,6 +530,16 @@ def _render_navigation_button(
         "action",
         f'tabdoc:goto-sheet window-id="{simple_id.get("uuid")}"',
     )
+    if node.bitmap is not None:
+        key, raw = node.bitmap
+        if not hasattr(editor, "_dashboard_images"):
+            editor._dashboard_images = {}
+        editor._dashboard_images[key] = raw
+        visual_state = etree.SubElement(button, "button-visual-state")
+        etree.SubElement(visual_state, "image-path").text = key
+        if node.tooltip_text:
+            etree.SubElement(visual_state, "tooltip-text").text = node.tooltip_text
+        return
     button.set("button-type", "text")
     visual_state = etree.SubElement(button, "button-visual-state")
     caption = etree.SubElement(visual_state, "caption")

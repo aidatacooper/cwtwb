@@ -71,6 +71,7 @@ _STRING_LIKE_FIELD_HINTS = (
     "part number",
 )
 _REMOTE_TYPE_BY_DATATYPE = {
+    "spatial": "128",
     "boolean": "11",
     "date": "7",
     "datetime": "7",
@@ -79,6 +80,7 @@ _REMOTE_TYPE_BY_DATATYPE = {
     "string": "130",
 }
 _DEBUG_REMOTE_TYPE_BY_DATATYPE = {
+    "spatial": "128",
     "boolean": "BOOL",
     "date": "DATE",
     "datetime": "DATETIME",
@@ -244,7 +246,9 @@ def _inspect_hyper_fields(filepath: str, table_name: str) -> list[dict[str, Any]
                 definition = connection.catalog.get_table_definition(target)
                 for ordinal, column in enumerate(definition.columns):
                     type_name = str(column.type).upper()
-                    if "BOOL" in type_name:
+                    if "GEOGRAPHY" in type_name:
+                        datatype = "spatial"
+                    elif "BOOL" in type_name:
                         datatype = "boolean"
                     elif "DATE" in type_name and "TIMESTAMP" not in type_name:
                         datatype = "date"
@@ -263,14 +267,14 @@ def _inspect_hyper_fields(filepath: str, table_name: str) -> list[dict[str, Any]
                     else:
                         datatype = "string"
                     name = str(column.name).strip('"')
-                    role = _infer_external_role(name, datatype)
+                    role = "measure" if datatype == "spatial" else _infer_external_role(name, datatype)
                     fields.append(
                         {
                             "name": name,
                             "ordinal": ordinal,
                             "datatype": datatype,
                             "role": role,
-                            "field_type": _infer_external_field_type(
+                            "field_type": "nominal" if datatype == "spatial" else _infer_external_field_type(
                                 role,
                                 datatype,
                             ),

@@ -48,12 +48,14 @@ class ChartsMixin:
     def configure_map_selection(
         self, worksheet_name: str, *, tool: str = "drive_time",
         show_toolbar: bool = True,
+        lock_navigation: Optional[bool] = None,
     ) -> str:
-        """Set native Drive Time selection on map and dashboard viewpoints."""
+        """Select drive_time or rectangle. Optionally lock navigation and map search."""
         from ..map_selection import configure_map_selection
 
         return configure_map_selection(
-            self, worksheet_name, tool=tool, show_toolbar=show_toolbar
+            self, worksheet_name, tool=tool, show_toolbar=show_toolbar,
+            lock_navigation=lock_navigation,
         )
 
     def configure_chart(
@@ -240,6 +242,10 @@ class ChartsMixin:
     ) -> str:
         """Configure panes with encodings, sorting, and native styles.
 
+        RUNNINGPERCENT(SUM(Sales), Category) binds a cumulative percentage
+        quick calculation; the addressing dimension must appear in the view.
+        The inner aggregate may be SUM, COUNT or COUNTD.
+
         ``measure_names_order`` sets the manual order independently of pane
         ``measure_values`` filter membership. Order-only expressions receive
         worksheet dependencies, not mark bindings. None uses Measure Values
@@ -348,7 +354,14 @@ class ChartsMixin:
         gridline_style: Optional[dict] = None,
         hide_sort_controls: Optional[bool] = None,
     ) -> str:
-        """Apply worksheet-level styling after chart configuration."""
+        """Apply worksheet-level styling after chart configuration.
+
+        Set map_style["declare_vector_style"] to False to preserve the
+        workbook's map feature declarations when setting layer visibility
+        or style. This can preserve the original map extent in older views.
+        The default True enables Tableau's vector map style feature. Existing
+        workbook features, including native spatial layers, are retained.
+        """
         if pane_formats is not None and (not isinstance(pane_formats, list) or any(not isinstance(item, dict) for item in pane_formats)):
             raise ValueError("pane_formats requires a list of format specifications")
         if legend_style is not None and (not isinstance(legend_style, dict) or any(not isinstance(key, str) or not key.strip() or value is None or isinstance(value, (dict, list, tuple, set)) for key, value in legend_style.items())):
@@ -604,8 +617,11 @@ class ChartsMixin:
         if map_style:
             allowed = {"map-style", "washout", "layers"}
             settings = {key.replace("_", "-"): value for key, value in map_style.items()}
+            declare_vector = settings.pop("declare-vector-style", True)
+            if not isinstance(declare_vector, bool):
+                raise ValueError("declare_vector_style must be a boolean")
             if set(settings) - allowed:
-                raise ValueError("map_style supports map_style, washout and layers")
+                raise ValueError("map_style supports map_style, washout, layers and declare_vector_style")
             if "map-style" in settings and settings["map-style"] not in ("light", "normal", "dark", "satellite", "outdoors", "streets"):
                 raise ValueError("Unsupported Tableau map style")
             if "washout" in settings and not 0 <= float(settings["washout"]) <= 100:
@@ -627,6 +643,8 @@ class ChartsMixin:
                         if old.get("id") == name and old.get("attr") == "enabled":
                             layer_rule.remove(old)
                     etree.SubElement(layer_rule, "format", attr="enabled", id=name, value=str(enabled).lower())
+            if declare_vector and ("map-style" in settings or layers is not None):
+                self._ensure_manifest_entry("MapboxVectorStylesAndLayers")
             for attr, value in settings.items():
                 for old in list(rule.findall("format")):
                     if old.get("attr") == attr:

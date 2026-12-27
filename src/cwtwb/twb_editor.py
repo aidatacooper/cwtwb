@@ -26,7 +26,7 @@ from typing import Any, Optional
 
 from lxml import etree
 
-from .field_registry import ColumnInstance, FieldRegistry
+from .field_registry import ColumnInstance, FieldRegistry, is_expression
 from .config import _generate_uuid
 from .calculated_field_audit import (
     CalculatedFieldIssue,
@@ -111,6 +111,7 @@ class ParametersMixin:
         internal_name: Optional[str] = None,
         alias: Optional[str] = None,
         allowed_aliases: Optional[dict[str, str]] = None,
+        period_type: Optional[str] = None,
     ) -> str:
         """Add a parameter to the workbook.
 
@@ -126,6 +127,7 @@ class ParametersMixin:
             min_value: Minimum value (range mode).
             max_value: Maximum value (range mode).
             granularity: Step size (range mode).
+            period_type: Emit an enumerated calendar for a bounded date range (up to 10000 steps).
             allowed_values: List of allowed values (list mode).
             default_format: Optional Tableau number format string.
             internal_name: Optional explicit internal name, e.g. "[Parameter 4]".
@@ -137,6 +139,24 @@ class ParametersMixin:
         Returns:
             Confirmation message.
         """
+        if period_type is not None:
+            from .time_series import PERIOD_TYPES
+
+            if not isinstance(period_type, str) or period_type not in PERIOD_TYPES:
+                raise ValueError("Unsupported period_type")
+            if datatype not in {"date", "datetime"} or domain_type != "range":
+                raise ValueError("period_type requires a date range")
+            if datatype == "date" and period_type in {"hour", "minute", "second"}:
+                raise ValueError("A date period_type cannot be smaller than a day")
+            if granularity is None or granularity == "":
+                granularity = "1"
+            if not isinstance(granularity, str) or not granularity.isdecimal() or int(granularity) < 1:
+                raise ValueError("period_type requires a positive integral granularity")
+            from .time_series import calendar_members
+            if allowed_values is not None:
+                raise ValueError("Do not combine period_type and explicit members")
+            allowed_values = calendar_members(datatype, min_value, max_value, default_value, period_type, int(granularity))
+            domain_type = "list"
         # Find or create Parameters datasource
         datasources = self.root.find("datasources")
         if datasources is None:
@@ -203,6 +223,9 @@ class ParametersMixin:
 
         if domain_type == "range":
             range_el = etree.SubElement(col, "range")
+            if period_type is not None:
+                self._ensure_manifest_entry("ISO8601DefaultCalendarPref")
+                range_el.set("period-type-v2", period_type)
             if granularity:
                 range_el.set("granularity", granularity)
             if max_value:
@@ -411,6 +434,8 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         ("hide-sort-controls", "HideSortControls"),
         ("devicelayouts", "AutoCreateAndUpdateDSDPhoneLayouts"),
         ("button", "CollapsiblePane"),
+        # A toggle action needs this even with no text captions.
+        ("toggle-action", "BasicButtonObject"),
         # A dashboard extension zone carries an ``<add-in>`` and needs the
         # ``Extensions`` feature flag. Without it Desktop refuses the whole
         # workbook even though the extension zone is schema-valid.
@@ -1570,13 +1595,41 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
 
         return f"Added worksheet '{worksheet_name}'"
 
-    def set_worksheet_caption(self, worksheet_name: str, caption: str) -> str:
-        """Set or clear a plain-text worksheet caption."""
+    def set_worksheet_caption(
+        self, worksheet_name: str, caption: str = "", *, runs: list[dict] | None = None,
+    ) -> str:
+        """Set a plain or formatted caption. Clear it by passing an empty string.
+
+        Use a worksheet layout node with show_caption=True to display the caption
+        on a dashboard. Literal runs follow Tableau's rich title attributes.
+        """
+        if runs is not None and caption:
+            raise ValueError("Supply either runs or a plain caption")
+        if runs is None:
+            runs = [{"text": caption}] if caption else []
+        allowed = {"text", "fontname", "fontsize", "fontcolor", "fontalignment", "bold", "italic"}
+        formatted_text = etree.Element("formatted-text")
+        for spec in runs:
+            if not isinstance(spec, dict) or set(spec) - allowed or not isinstance(spec.get("text"), str):
+                raise ValueError("A caption run needs text and supported literal text styles")
+            if "fontsize" in spec and not 0 < int(spec["fontsize"]) <= 1024:
+                raise ValueError("Invalid caption size")
+            if "fontalignment" in spec and str(spec["fontalignment"]) not in {"0", "1", "2"}:
+                raise ValueError("Invalid caption alignment")
+            run = etree.SubElement(formatted_text, "run")
+            for key, value in spec.items():
+                if key in {"bold", "italic"}:
+                    if not isinstance(value, bool):
+                        raise ValueError(f"{key} must be a boolean")
+                    run.set(key, str(value).lower())
+                elif key != "text":
+                    run.set(key, str(value))
+            run.text = spec["text"].replace("\n", "\u2028")
 
         worksheet = self._find_worksheet(worksheet_name)
         layout_options = worksheet.find("layout-options")
 
-        if not caption:
+        if not runs:
             if layout_options is None:
                 return f"Cleared caption for worksheet '{worksheet_name}'"
 
@@ -1608,9 +1661,7 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
             for child in list(caption_el):
                 caption_el.remove(child)
 
-        formatted_text = etree.SubElement(caption_el, "formatted-text")
-        run = etree.SubElement(formatted_text, "run")
-        run.text = caption
+        caption_el.append(formatted_text)
 
         return f"Set caption for worksheet '{worksheet_name}'"
 
@@ -2174,7 +2225,7 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         return f"Set aggregate role for '{field}' from '{source_field or 'none'}'"
 
     def set_shape_palette(self, field: str, shapes: dict[str, str], palette: str = "Custom") -> str:
-        """Embed local shape assets and map categorical field members to them."""
+        """Map category members to PNGs or Measure Names expressions to PNGs and native symbols."""
         from .shape_assets import set_shape_palette
         return set_shape_palette(self, field, shapes, palette=palette)
 
@@ -2591,8 +2642,20 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         probability: str | int | None = "95",
         tooltip: str = "Average = <Value>",
         pane_index: int = 0,
+        boxplot: bool = False,
+        constant: int | float | None = None,
     ) -> str:
-        """Add a field-backed Tableau reference line to a worksheet pane."""
+        """Add a field-based line, a numeric constant on the axis, or a native box plot."""
+        if constant is not None:
+            import math
+            if type(constant) not in (int, float) or not math.isfinite(constant):
+                raise ValueError("Reference-line constant must be a finite number")
+            if boxplot or formula not in ("average", "constant") or value_field != axis_field:
+                raise ValueError("A constant reference line must use its own axis and no aggregation or boxplot")
+            formula = "constant"
+            probability = None
+        if not isinstance(boxplot, bool):
+            raise ValueError("boxplot must be a boolean")
 
         supported_scopes = {"per-pane", "per-cell", "per-table"}
         if scope not in supported_scopes:
@@ -2694,7 +2757,7 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
             if first_later_element is not None and pane.index(encodings) > pane.index(first_later_element):
                 pane.remove(encodings)
                 first_later_element.addprevious(encodings)
-        if not any(
+        if constant is None and not any(
             lod.get("column") == value_reference
             for lod in encodings.findall("lod")
         ):
@@ -2709,6 +2772,11 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
             self.field_registry.resolve_full_reference(axis_ci.instance_name),
         )
         reference_line.set("enable-instant-analytics", "true")
+        if boxplot:
+            reference_line.set("boxplot-mark-exclusion", "false")
+            reference_line.set("boxplot-whisker-type", "standard")
+            reference_line.set("symmetric", "false")
+            label_type = "automatic"
         formula_aliases = {"maximum": "max", "minimum": "min"}
         reference_line.set("formula", formula_aliases.get(formula, formula))
         reference_line.set("id", reference_id)
@@ -2722,6 +2790,8 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         # and ``tooltip-type`` on reference lines.  Keep the element minimal;
         # labels remain the portable way to expose the reference value.
         reference_line.set("value-column", value_reference)
+        if constant is not None:
+            reference_line.set("value", str(constant))
         # Tableau uses z-order to retain all lines attached to one pane.  Each
         # subsequent reference line must sit above the preceding one.
         reference_line.set("z-order", str(reference_line_count + 1))
@@ -2770,13 +2840,15 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                 panes.addprevious(style)
             else:
                 table.append(style)
+        target = worksheet.find(f".//reference-line[@id='{reference_id}']")
+        kind = "refboxplot" if target.get("boxplot-whisker-type") else "refline"
         rule = next(
-            (item for item in style.findall("style-rule") if item.get("element") == "refline"),
+            (item for item in style.findall("style-rule") if item.get("element") == kind),
             None,
         )
         if rule is None:
             rule = etree.SubElement(style, "style-rule")
-            rule.set("element", "refline")
+            rule.set("element", kind)
         for attr, value in formats.items():
             for old in list(rule.findall("format")):
                 if old.get("id") == reference_id and old.get("attr") == attr:
@@ -2787,14 +2859,97 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
             item.set("value", str(value))
         return f"Styled reference line '{reference_id}' on '{worksheet_name}'"
 
+    def add_background_image(
+        self, x_field: str, y_field: str, data_base64: str, *, left: float, right: float,
+        bottom: float, top: float, show_entire_image: bool = True,
+    ) -> str:
+        """Register an unlocked XY background, embedding one copy of each supplied image in a TWBX."""
+        from .layout import decode_dashboard_image
+        from math import isfinite
+        from lxml import etree
+
+        key, raw = decode_dashboard_image(data_base64)
+        if not isinstance(show_entire_image, bool):
+            raise ValueError("show_entire_image must be boolean")
+        limits = dict(left=left, right=right, top=top, bottom=bottom)
+        if not all(type(v) in (int, float) and isfinite(v) for v in limits.values()) or left >= right or bottom >= top:
+            raise ValueError("Background requires finite increasing X and Y ranges")
+        fields = []
+        for field in (x_field, y_field):
+            try:
+                item = self.field_registry._find_field(field)
+            except (KeyError, TypeError) as exc:
+                raise ValueError("Provide two numeric fields from the active datasource") from exc
+            if item.datatype not in {"real", "integer"} or item.local_name in fields:
+                raise ValueError("Provide two distinct numeric fields")
+            fields.append(item.local_name)
+        images = self._datasource.find("mapped-images")
+        if images is None:
+            images = etree.Element("mapped-images")
+            anchor = next((c for c in self._datasource if c.tag in {
+                "extract","layout","style","semantic-values","date-options","default-date-format",
+                "default-sorts","field-sort-info","datasource-dependencies","explainability",
+                "filter","object-graph",
+            }), None)
+            if anchor is None:
+                self._datasource.append(images)
+            else:
+                anchor.addprevious(images)
+        pair = dict(zip(("x","y"), fields))
+        image = next((child for child in images.findall("mapped-image")
+                      if any(all(m.get(k) == v for k,v in pair.items()) for m in child.findall("mapping"))), None)
+        if image is None:
+            existing = {child.get("name") for child in images}
+            j = 1
+            while f"[MappedImage{j}]" in existing:
+                j += 1
+            image = etree.SubElement(images, "mapped-image", name=f"[MappedImage{j}]")
+        else:
+            for child in list(image):
+                image.remove(child)
+        image.set("caption", f"{x_field} by {y_field}")
+        image.set("expression", "file:"+key)
+        etree.SubElement(image, "mapping", **pair, **{k:str(float(v)) for k,v in limits.items()})
+        etree.SubElement(image, "image-options", {"show-entire-image":str(show_entire_image).lower()})
+        if not hasattr(self, "_dashboard_images"):
+            self._dashboard_images = {}
+        self._dashboard_images[key] = raw
+        return f"Mapped background to {x_field} and {y_field}"
+
+    def configure_density_palette(self, worksheet_name: str, palette: str, *, pane_index: int = 0) -> str:
+        """Choose a native interpolated palette for a single density pane."""
+        from lxml import etree
+        import re
+
+        panes = self._find_worksheet(worksheet_name).findall("table/panes/pane")
+        if type(pane_index) is not int or not 0 <= pane_index < len(panes):
+            raise ValueError("Invalid density pane index")
+        pane = panes[pane_index]
+        if pane.find("mark[@class='Heatmap']") is None:
+            raise ValueError("Density styling requires a Heatmap pane")
+        if not isinstance(palette, str) or not re.fullmatch("[A-Za-z0-9_-]+", palette):
+            raise ValueError("Provide a native density palette identifier")
+        style = pane.find("style")
+        if style is None:
+            style = etree.SubElement(pane, "style")
+        mark = style.find("style-rule[@element='mark']")
+        if mark is None:
+            mark = etree.SubElement(style, "style-rule", element="mark")
+        for old in mark.findall("encoding[@attr='density-color']"):
+            mark.remove(old)
+        mark.insert(0, etree.Element("encoding", {"attr":"density-color", "palette":palette, "type":"interpolated"}))
+        self._ensure_manifest_entry("Heatmap")
+        return f"Set density palette for {worksheet_name} pane {pane_index}"
+
     def configure_custom_tooltip(
         self,
         worksheet_name: str,
         runs: list[dict],
         *,
         pane_index: int = 0,
+        show_buttons: Optional[bool] = None,
     ) -> str:
-        """Author a formatted Tableau tooltip from literal and field runs.
+        """Author a formatted tooltip with optional toolbar buttons.
 
         Each run accepts ``text``, ``field`` or a ``sheet`` specification plus Tableau rich-text
         attributes such as ``bold``, ``fontcolor``, ``fontname`` and
@@ -2802,6 +2957,8 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         paragraph separator.
         """
 
+        if show_buttons is not None and not isinstance(show_buttons, bool):
+            raise ValueError("show_buttons must be a boolean or omitted")
         if not runs:
             raise ValueError("runs must contain at least one tooltip run")
         if pane_index < 0:
@@ -2859,11 +3016,25 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                         continue
                     ensure_column(dependency.local_name, binding, visited)
 
-        def resolve_field(expression: str, binding=None) -> str:
+        def resolve_field(expression: str, binding=None, *, use_shelf=False) -> str:
             if binding is None:
                 binding = dependencies
             normalized = self.field_registry.default_view_expression(expression)
             ci = self.field_registry.parse_expression(normalized)
+            # A tooltip shelf may aggregate a bare dimension as ATTR. Only
+            # inherit an unambiguous instance on this pane, never a target
+            # sheet's filter binding or an explicitly requested expression.
+            if use_shelf and not is_expression(expression) and ci.derivation == "None":
+                refs = {
+                    self.field_registry.resolve_full_reference(instance.get("name"))
+                    for instance in binding.findall("column-instance")
+                    if instance.get("column") == ci.column_local_name and instance.get("name")
+                }
+                matches = refs.intersection(
+                    item.get("column") for item in pane.findall("encodings/tooltip")
+                )
+                if len(matches) == 1:
+                    return matches.pop()
             ensure_column(ci.column_local_name, binding, set())
             if binding.find(
                 f"column-instance[@name='{ci.instance_name}']"
@@ -2881,6 +3052,8 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         if old_tooltip is not None:
             pane.remove(old_tooltip)
         tooltip = etree.Element("customized-tooltip")
+        if show_buttons is not None:
+            tooltip.set("show-buttons", str(show_buttons).lower())
         formatted = etree.SubElement(tooltip, "formatted-text")
         allowed_attrs = (
             "bold", "fontcolor", "fontname", "fontsize", "fontalignment",
@@ -2976,7 +3149,7 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                 if manifest.find("VizInTooltipHideWorksheet") is None:
                     etree.SubElement(manifest, "VizInTooltipHideWorksheet")
             elif has_field:
-                run.text = f"<{resolve_field(str(spec['field']))}>"
+                run.text = f"<{resolve_field(str(spec['field']), use_shelf=True)}>"
             else:
                 text = str(spec.get("text", ""))
                 run.text = "\u00c6\n" if text == "\n" else text
@@ -3201,6 +3374,7 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
             "column-instance",
             "group",
             "drill-paths",
+            "mapped-images",
             "extract",
             "layout",
             "style",
@@ -3576,6 +3750,14 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
     def _write_workbook_file(self, output_path: Path, write_path: Path) -> None:
         """Write the current workbook XML using output_path for format decisions."""
 
+        images = getattr(self, "_dashboard_images", {})
+        referenced = {z.get("param") for z in self.root.findall("dashboards/dashboard//zone[@type-v2='bitmap']")}
+        referenced.update(img.text for img in self.root.findall("dashboards/dashboard//button-visual-state/image-path"))
+        referenced.update(item.get("expression", "").removeprefix("file:")
+                          for item in self.root.findall("datasources/datasource/mapped-images/mapped-image"))
+        attached = sorted(images.keys() & referenced)
+        if attached and output_path.suffix.lower() != ".twbx":
+            raise ValueError("Save dashboards with embedded bitmaps as .twbx")
         if output_path.suffix.lower() == ".twbx":
             from .connections import FILE_CONN_CLASSES
 
@@ -3627,6 +3809,9 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                 # Write the updated workbook XML
                 zout.writestr(inner_twb_name, twb_bytes)
                 written_names = {inner_twb_name}
+                for key in attached:
+                    zout.writestr(key, images[key])
+                    written_names.add(key)
                 # Copy bundled extracts / images from the source .twbx if available
                 if self._twbx_source and self._twbx_source.exists():
                     with zipfile.ZipFile(self._twbx_source) as zsrc:
@@ -3751,8 +3936,32 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         all_members: bool = False,
         year: Optional[int] = None,
         view_name: Optional[str] = None,
+        exclude: bool = False,
     ) -> str:
-        """添加工作簿级别共享筛选器（应用到所有工作表）。"""
+        """Apply a shared filter to all worksheets using the datasource."""
+        if not isinstance(exclude, bool):
+            raise ValueError("exclude must be a boolean")
+        if exclude and (not isinstance(values, list) or not values or all_members or year is not None
+                        or not all(isinstance(v, str) for v in values)):
+            raise ValueError("Exclusion requires explicit string members only")
+        import copy
+        import json
+        import re
+        ci = self.field_registry.parse_expression(f"YEAR({field})" if year is not None else field)
+        field_info = self.field_registry._find_field(ci.column_local_name)
+        literal_integer = field_info.datatype == "integer" and ci.ci_type in ("ordinal", "nominal")
+        def member_text(member):
+            value = str(member)
+            if ci.derivation == "MY":
+                if not re.fullmatch(r"[0-9]{4}(?:0[1-9]|1[0-2])", value):
+                    raise ValueError("Year-month members must use YYYYMM")
+                return value
+            if literal_integer:
+                if not re.fullmatch(r"[+-]?[0-9]+", value):
+                    raise ValueError("Expected integer members")
+                return str(int(value))
+            return json.dumps(value, ensure_ascii=False)
+        members = [member_text(value) for value in values or ()]
         ds_name = view_name or self._datasource.get("name", "")
         ds_caption = self._datasource.get("caption", ds_name)
 
@@ -3775,30 +3984,31 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         if dep is None:
             dep = etree.SubElement(view, "datasource-dependencies", datasource=ds_name)
 
-        if year is not None:
-            ci = self.field_registry.parse_expression(f"YEAR({field})")
-        else:
-            ci = self.field_registry.parse_expression(field)
-
-        col_base_name = f"[{field}]" if not field.startswith("[") else field
-        base_col = dep.find(f"./column[@name='{col_base_name}']")
+        # A shared filter on a worksheet stores the physical reference, even when its UI
+        # label has been overridden. Keep that reference and its instance in sync.
+        col_base_name = ci.column_local_name
+        base_col = next((c for c in dep.findall("column") if c.get("name") == col_base_name), None)
         if base_col is None:
             base_col = etree.SubElement(dep, "column")
-            base_col.set("caption", field.strip("[]"))
-            base_col.set("datatype", "date" if year is not None else "string")
+            base_col.set("caption", field_info.display_name)
+            base_col.set("datatype", field_info.datatype)
             base_col.set("name", col_base_name)
-            base_col.set("role", "dimension")
-            base_col.set("type", "ordinal" if year is not None else "nominal")
+            base_col.set("role", field_info.role)
+            base_col.set("type", field_info.field_type)
+            definition = next((c for c in self._datasource.findall("column")
+                               if c.get("name") == col_base_name), None)
+            if definition is not None and definition.find("calculation") is not None:
+                base_col.append(copy.deepcopy(definition.find("calculation")))
 
         ci_name = ci.instance_name
         ci_el = dep.find(f"./column-instance[@name='{ci_name}']")
         if ci_el is None:
             ci_el = etree.SubElement(dep, "column-instance")
             ci_el.set("column", col_base_name)
-            ci_el.set("derivation", "Year" if year is not None else "None")
+            ci_el.set("derivation", ci.derivation)
             ci_el.set("name", ci_name)
-            ci_el.set("pivot", "key")
-            ci_el.set("type", "ordinal" if year is not None else "nominal")
+            ci_el.set("pivot", ci.pivot)
+            ci_el.set("type", ci.ci_type)
 
         USER_NS = "{http://www.tableausoftware.com/xml/user}"
         f_el = etree.SubElement(view, "filter")
@@ -3806,7 +4016,16 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         f_el.set("column", f"[{ds_name}].{ci_name}")
 
         gf = etree.SubElement(f_el, "groupfilter")
-        if all_members:
+        if exclude:
+            gf.set("function","except")
+            gf.set(f"{USER_NS}ui-domain","relevant")
+            gf.set(f"{USER_NS}ui-enumeration","exclusive")
+            gf.set(f"{USER_NS}ui-marker","enumerate")
+            etree.SubElement(gf,"groupfilter",function="level-members",level=ci_name)
+            group = etree.SubElement(gf,"groupfilter",function="union")
+            for member in dict.fromkeys(members):
+                etree.SubElement(group, "groupfilter", function="member", level=ci_name, member=member)
+        elif all_members:
             gf.set("function", "level-members")
             gf.set("level", ci_name)
             gf.set(f"{USER_NS}ui-enumeration", "all")
@@ -3822,7 +4041,7 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
             if len(values) == 1:
                 gf.set("function", "member")
                 gf.set("level", ci_name)
-                gf.set("member", f'"{values[0]}"')
+                gf.set("member", members[0])
                 gf.set(f"{USER_NS}ui-domain", "relevant")
                 gf.set(f"{USER_NS}ui-enumeration", "inclusive")
                 gf.set(f"{USER_NS}ui-marker", "enumerate")
@@ -3831,13 +4050,108 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                 gf.set(f"{USER_NS}ui-domain", "relevant")
                 gf.set(f"{USER_NS}ui-enumeration", "inclusive")
                 gf.set(f"{USER_NS}ui-marker", "enumerate")
-                for val in values:
+                for val in members:
                     sub_gf = etree.SubElement(gf, "groupfilter")
                     sub_gf.set("function", "member")
                     sub_gf.set("level", ci_name)
-                    sub_gf.set("member", f'"{val}"')
+                    sub_gf.set("member", val)
 
         return f"Added shared filter for '{field}'"
+
+    def set_field_label_style(
+        self, worksheet_name: str, *, font_family: Optional[str] = None,
+        font_size: Optional[int] = None, color: Optional[str] = None,
+        alignment: Optional[str] = None,
+    ) -> str:
+        """Style worksheet field labels independently of header members and marks."""
+        import re
+
+        attrs = {"font-family": font_family, "font-size": font_size, "color": color}
+        if alignment is None and all(value is None for value in attrs.values()):
+            raise ValueError("Supply a font family, point size, color or alignment")
+        if alignment is not None and alignment not in ("left", "center", "right"):
+            raise ValueError("Expected left, center or right alignment")
+        if font_size is not None and (type(font_size) is not int or not 1 <= font_size <= 255):
+            raise ValueError("font_size must be an integer from 1 to 255")
+        if font_family is not None and (not isinstance(font_family, str)
+                or not font_family.strip() or any(ord(c) < 32 for c in font_family)):
+            raise ValueError("A printable font name is required")
+        if color is not None and (not isinstance(color, str)
+                or not re.fullmatch("#[a-fA-F0-9]{6}", color)):
+            raise ValueError("Expected a six-digit RGB color")
+        style = self._find_worksheet(worksheet_name).find("table/style")
+        if style is None:
+            raise ValueError("Configure a chart before styling field labels")
+        for element, options in (("field-labels", attrs),
+                                 ("field-labels-decoration", {"text-align": alignment})):
+            for attr, value in options.items():
+                if value is None:
+                    continue
+                rule = style.find(f"style-rule[@element='{element}']")
+                if rule is None:
+                    rule = etree.SubElement(style, "style-rule", element=element)
+                for old in rule.findall(f"format[@attr='{attr}']"):
+                    if not old.get("field") and not old.get("scope"):
+                        rule.remove(old)
+                etree.SubElement(rule, "format", attr=attr, value=str(value))
+        return f"Styled field labels on {worksheet_name!r}"
+
+    def add_area_annotation(self, worksheet_name: str, x_axis: str, y_axis: str,
+                            bounds: list[float], runs: list[dict],
+                            background_color: str = "#ffffff") -> str:
+        """Annotate a rectangular range on two quantitative axes (left, top, right, bottom)."""
+        from .area_annotation import add_area_annotation
+        return add_area_annotation(self, worksheet_name, x_axis, y_axis, bounds, runs, background_color)
+
+    def set_computed_sort(self, worksheet_name: str, field: str, using: str, direction: str = "DESC") -> str:
+        """Set an independent dimension sort using an aggregate already on the worksheet."""
+        if direction not in ("ASC", "DESC"):
+            raise ValueError("Sort direction must be ASC or DESC")
+        view = self._find_worksheet(worksheet_name).find("table/view")
+        registry = self.field_registry
+        dimension, measure = (registry.parse_expression(x) for x in (field, using))
+        owned = {ci.get("name") for dep in view.findall("datasource-dependencies")
+                 if dep.get("datasource") == self._datasource.get("name")
+                 for ci in dep.findall("column-instance")}
+        if dimension.instance_name not in owned or measure.instance_name not in owned:
+            raise ValueError("Sort dimension and aggregate must already be in this view")
+        if dimension.ci_type not in ("nominal", "ordinal") or measure.ci_type != "quantitative":
+            raise ValueError("Expected a discrete dimension and a quantitative measure")
+        metric = registry._find_field(measure.column_local_name)
+        if measure.derivation == "None" or metric.is_table_calculation:
+            raise ValueError("Sort key must be aggregated before table calculations")
+        column = registry.resolve_full_reference(dimension.instance_name)
+        for parent in list(view.findall("shelf-sorts")):
+            for old in list(parent):
+                if old.get("dimension-to-sort") == column:
+                    parent.remove(old)
+            if not len(parent):
+                view.remove(parent)
+        for old in list(view.findall("computed-sort")):
+            if old.get("column") == column:
+                view.remove(old)
+        tag = etree.Element("computed-sort", column=column, direction=direction,
+                            using=registry.resolve_full_reference(measure.instance_name))
+        anchor = next((v for v in view if v.tag in ("slices", "aggregation")), None)
+        if anchor is None:
+            view.append(tag)
+        else:
+            anchor.addprevious(tag)
+        return f"Sorted {field} by {using} {direction}"
+
+    def set_named_color_palette(self, field: str, palette: str) -> str:
+        """Use a Tableau palette and let Tableau assign colors to categorical members."""
+        if not isinstance(palette, str) or not palette.strip():
+            raise ValueError("A Tableau palette name is required")
+        ci = self.field_registry.parse_expression(field)
+        if ci.ci_type not in ("nominal", "ordinal"):
+            raise ValueError("Expected a discrete field")
+        self.set_datasource_color_palette(field, {})
+        mark = self._datasource.find("style/style-rule[@element='mark']")
+        encoding = next(x for x in mark.findall("encoding")
+                        if x.get("attr") == "color" and x.get("field") == ci.instance_name)
+        encoding.set("palette", palette)
+        return f"Selected {palette} for {field}"
 
     def set_datasource_color_palette(
         self,
@@ -4005,8 +4319,10 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                 r.set("fontsize", str(run_dict["fontsize"]))
             if run_dict.get("fontcolor"):
                 r.set("fontcolor", str(run_dict["fontcolor"]))
-            if run_dict.get("fontalignment"):
+            if run_dict.get("fontalignment") is not None:
                 r.set("fontalignment", str(run_dict["fontalignment"]))
+            if run_dict.get("fontname"):
+                r.set("fontname", str(run_dict["fontname"]))
 
             raw_text = str(run_dict.get("text", ""))
 

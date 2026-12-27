@@ -143,6 +143,7 @@ logger = logging.getLogger(__name__)
 # --- Measure intent helpers ---
 
 AGGREGATE_FUNCTION_PREFIXES = (
+    "runningpercent(",
     "sum(",
     "avg(",
     "count(",
@@ -344,6 +345,7 @@ class ColumnInstance:
     pivot: str = "key"
     ci_type: str = ""        # nominal / quantitative / ordinal
     is_direct: bool = False  # categorical groups bind to the column itself
+    running_percent_order: str = ""  # Tableau cumulative total, then percent of total
 
 
 class FieldRegistry:
@@ -392,7 +394,13 @@ class FieldRegistry:
         # This is critical for calculated fields whose formulas reference
         # other calculated fields by source-side names.
         clean_local = local_name.strip("[]")
-        if clean_local != display_name and clean_local not in self._fields:
+        # An explicit column definition may follow auto-detected database
+        # metadata. Keep both spellings bound to the same column definition
+        # without overwriting a caption owned by a different field.
+        previous = self._fields.get(clean_local)
+        if clean_local != display_name and (
+            previous is None or previous.local_name == local_name
+        ):
             self._fields[clean_local] = info
 
     def unregister(self, display_name: str) -> None:
@@ -437,6 +445,17 @@ class FieldRegistry:
           - "YEAR(Order Date)"  -> derivation=Year, field=Order Date
         """
         raw_expr = str(expr).strip()
+        if raw_expr.startswith('RUNNINGPERCENT('):
+            match = re.fullmatch(r"RUNNINGPERCENT\(\s*((?:SUM|COUNTD|COUNT)\(.+\))\s*,\s*([^,]+?)\s*\)", raw_expr)
+            if not match:
+                raise ValueError("RUNNINGPERCENT needs an aggregate and one addressing dimension")
+            inner = self.parse_expression(match.group(1))
+            order = self.parse_expression(match.group(2))
+            if inner.ci_type != "quantitative" or order.ci_type not in {"nominal","ordinal"} or order.derivation != "None":
+                raise ValueError("RUNNINGPERCENT requires a numeric measure and a discrete dimension")
+            prefix = {"Sum":"sum","CountD":"ctd","Count":"cnt"}[inner.derivation]
+            return replace(inner, running_percent_order=order.instance_name,
+                           instance_name=f"[pcto:cum:{prefix}:{inner.column_local_name[1:-1]}:qk:1]")
         discrete = re.fullmatch(r"DISCRETE\((.+)\)", raw_expr)
         if discrete:
             inner = self.parse_expression(discrete.group(1).strip())

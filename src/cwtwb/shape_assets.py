@@ -1,6 +1,7 @@
 """Embedded PNG shape assets and native categorical shape palettes."""
 
 import base64
+import copy
 import json
 import math
 import struct
@@ -21,14 +22,33 @@ def set_shape_palette(
         raise ValueError("palette must be a nonempty name without path separators")
     if not isinstance(shapes, dict) or not shapes:
         raise ValueError("shapes must be a nonempty category-to-PNG-path dictionary")
-    info = editor.field_registry._find_field(field)
-    if info.role != "dimension" or info.field_type not in {"nominal", "ordinal"}:
+    from .native_encodings import _instance, _instance_element
+    registry = copy.deepcopy(editor.field_registry)
+    registry.set_unknown_field_policy(allow_unknown_fields=False)
+    members = {}
+    measure_mode = field == "Measure Names"
+    info = None if measure_mode else registry._find_field(field)
+    if info is not None and (info.role != "dimension" or info.field_type not in {"nominal", "ordinal"}):
         raise ValueError("Shape palettes require categorical dimension fields")
     assets = {}
     mappings = []
     for value, filename in shapes.items():
         if not isinstance(value, str) or not isinstance(filename, str):
             raise TypeError("Shape category keys and file paths must be strings")
+        if measure_mode:
+            try:
+                measure = _instance(registry, value)
+            except KeyError as exc:
+                raise ValueError(f"Unrecognized measure {value!r}") from exc
+            if measure.ci_type != "quantitative":
+                raise ValueError("Measure Names shape members must resolve to measures")
+            if measure.instance_name in members:
+                raise ValueError("Duplicate measure in shape palette")
+            members[measure.instance_name] = measure
+            bucket = json.dumps(registry.resolve_full_reference(measure.instance_name))
+            if filename in {":filled/circle", ":filled/square", ":filled/diamond", "plus"}:
+                mappings.append((bucket, filename))
+                continue
         path = Path(filename)
         data = path.read_bytes()
         if (
@@ -45,6 +65,9 @@ def set_shape_palette(
         if name in assets and assets[name] != data:
             raise ValueError("Distinct PNG assets must have distinct file names")
         assets[name] = data
+        if measure_mode:
+            mappings.append((bucket, name))
+            continue
         if info.datatype == "string":
             bucket = json.dumps(value, ensure_ascii=False)
         elif info.datatype == "boolean":
@@ -61,7 +84,7 @@ def set_shape_palette(
         else:
             raise ValueError("Unsupported shape category datatype")
         mappings.append((bucket, name))
-    ci = editor.field_registry.parse_expression(field)
+    field_name = "[:Measure Names]" if measure_mode else registry.parse_expression(field).instance_name
     datasource = editor._datasource
     external = editor.root.find("external")
     if external is None:
@@ -81,6 +104,16 @@ def set_shape_palette(
             etree.SubElement(embedded, "shape", name=name).text = base64.b64encode(
                 data
             ).decode("ascii")
+    for ci in members.values():
+        if datasource.find(f"column-instance[@name='{ci.instance_name}']") is None:
+            anchor = next((datasource.find(tag) for tag in
+                           ("group", "layout", "style", "semantic-values", "date-options", "object-graph")
+                           if datasource.find(tag) is not None), None)
+            node = _instance_element(ci)
+            if anchor is None:
+                datasource.append(node)
+            else:
+                anchor.addprevious(node)
     style = datasource.find("style")
     if style is None:
         style = etree.Element("style")
@@ -102,14 +135,14 @@ def set_shape_palette(
     for existing in list(rule.findall("encoding")):
         if (
             existing.get("attr") == "shape"
-            and existing.get("field") == ci.instance_name
+            and existing.get("field") == field_name
         ):
             rule.remove(existing)
     encoding = etree.SubElement(
         rule,
         "encoding",
         attr="shape",
-        field=ci.instance_name,
+        field=field_name,
         palette=palette,
         type="shape",
     )
