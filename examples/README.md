@@ -1,5 +1,21 @@
 # cwtwb SDK — Examples
 
+## Customer orders
+
+From a source checkout with the SDK installed, run
+`python examples/scripts/customer_orders.py`. Open `customer-orders.twb`
+on the same computer so Tableau can read the bundled Superstore spreadsheet.
+Choose Sean Miller or Aaron Bergman. Both views use the same parameter.
+
+The square marks use sales for area and profit for color. The orders table
+uses Measure Names with two Measure Values, keeping dollar amounts in separate
+columns. Change the displayed headers with `set_measure_name_aliases`.
+The [full challenge](https://www.workout-wednesday.com/2026w50tab/) uses a
+different Superstore extract. This small example demonstrates the controls
+and layout, with no dependency on the challenge files.
+
+## Hello world
+
 Run the hello-world example in under a minute:
 
 ```bash

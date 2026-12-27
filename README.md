@@ -18,6 +18,7 @@
 
 | Task | Workout Wednesday source |
 | --- | --- |
+| Select a customer and compare order sales and profit | [Runnable Python example](examples/scripts/customer_orders.py) |
 | Inspect products bought together | [2018-W14](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133/cases/2018-W14) |
 | Connect a calendar to regional sales | [2019-W02](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133/cases/2019-W02) |
 | Navigate between trend and radar views | [2019-W07](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133/cases/2019-W07) |
