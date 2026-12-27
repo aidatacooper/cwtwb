@@ -35,6 +35,7 @@ cwtwb 与 Adam Mico、Salesforce、Tableau 均无隶属关系。
 [![Source](https://img.shields.io/badge/Source-GitHub-181717?style=flat-square)](https://github.com/aidatacooper/cwtwb)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-green?style=flat-square)](https://github.com/aidatacooper/cwtwb/blob/main/LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square)](https://www.python.org/)
+开发分支新增仪表板导航图片、共享筛选和区域注释，修复自定义提示字段与图层绑定不一致的问题。详见[未发布变更](CHANGELOG.md#unreleased)和[提示字段回归示例](tests/test_custom_tooltip_instance.py)。
 
 ## Star History
 

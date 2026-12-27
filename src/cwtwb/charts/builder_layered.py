@@ -561,6 +561,21 @@ class LayeredChartBuilder(BaseChartBuilder):
             instances = {key: contextual.get(instance.instance_name, instance) for key, instance in instances.items()}
         self._setup_datasource_dependencies(view, ds_name, instances, expressions)
         geographic = any(pane.get("geometry") in _GENERATED_FIELDS for pane in self.panes) or any(expr in _GENERATED_FIELDS for expr in self.columns + self.rows)
+        if not geographic:
+            # Native numeric coordinates use physical fields instead of the
+            # generated axes. Only use a map for longitude across and latitude up.
+            roles = {c.get("name"): c.get("semantic-role")
+                     for c in self.editor._datasource.findall("column") if c.get("semantic-role")}
+            def has_coordinate(expressions, role):
+                for expression in expressions:
+                    if self._is_special(expression):
+                        continue
+                    instance = self._instance_for_expression(instances, expression)
+                    if instance and roles.get(instance.column_local_name) == role:
+                        return True
+                return False
+            geographic = (has_coordinate(self.columns, "[Geographical].[Longitude]")
+                          and has_coordinate(self.rows, "[Geographical].[Latitude]"))
         if geographic:
             setup_mapsources(self.editor, view)
         for name in _GENERATED_FIELDS:

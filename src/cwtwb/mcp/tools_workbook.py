@@ -340,8 +340,43 @@ def set_field_format(field: str, default_format: str) -> str:
 
 
 @server.tool()
+def set_named_color_palette(field: str, palette: str) -> str:
+    """Use a built-in categorical palette without individual color overrides."""
+    return get_editor().set_named_color_palette(field, palette)
+
+
+@server.tool()
+def add_shared_filter(field: str, values: list[str] | None = None, all_members: bool = False,
+                      year: int | None = None, view_name: str | None = None, exclude: bool = False) -> str:
+    """Filter the source on selected members, integer values or MY(date) in YYYYMM format. Supports exclusion."""
+    return get_editor().add_shared_filter(field, values, all_members, year, view_name, exclude=exclude)
+
+
+@server.tool()
+def set_field_label_style(worksheet_name: str, font_family: str | None = None,
+                          font_size: int | None = None, color: str | None = None,
+                          alignment: str | None = None) -> str:
+    """Style worksheet field labels separately from member names and mark labels."""
+    return get_editor().set_field_label_style(worksheet_name, font_family=font_family,
+        font_size=font_size, color=color, alignment=alignment)
+
+
+@server.tool()
+def add_area_annotation(worksheet_name: str, x_axis: str, y_axis: str, bounds: list[float],
+                        runs: list[dict], background_color: str = "#ffffff") -> str:
+    """Add a native area annotation between two points in axis units."""
+    return get_editor().add_area_annotation(worksheet_name, x_axis, y_axis, bounds, runs, background_color)
+
+
+@server.tool()
+def set_computed_sort(worksheet_name: str, field: str, using: str, direction: str = "DESC") -> str:
+    """Set an independent sort on a dimension by a measure in the same view."""
+    return get_editor().set_computed_sort(worksheet_name, field, using, direction)
+
+
+@server.tool()
 def set_shape_palette(field: str, shapes: dict[str, str], palette: str = "Custom") -> str:
-    """Embed local shape assets and map categorical members to the native palette."""
+    """Map categories to PNG assets. Measure Names accepts measure expressions and PNG paths or native shapes."""
     return get_editor().set_shape_palette(field, shapes, palette=palette)
 
 
@@ -429,8 +464,10 @@ def add_reference_line(
     probability: str | None = "95",
     tooltip: str = "Average = <Value>",
     pane_index: int = 0,
+    boxplot: bool = False,
+    constant: float | None = None,
 ) -> str:
-    """Add a field-backed reference line to a configured worksheet pane."""
+    """Add a field or constant reference line (use same axis and value fields for constant) or box plot."""
 
     result = get_editor().add_reference_line(
         worksheet_name,
@@ -443,6 +480,8 @@ def add_reference_line(
         probability=probability,
         tooltip=tooltip,
         pane_index=pane_index,
+        **({"boxplot": boxplot} if boxplot else {}),
+        **({"constant": constant} if constant is not None else {}),
     )
     return result + _skill_hint("configure_chart")
 
@@ -502,8 +541,9 @@ def add_parameter(
     internal_name: str = "",
     alias: str = "",
     allowed_aliases: dict[str, str] | None = None,
+    period_type: str | None = None,
 ) -> str:
-    """Add a parameter to the workbook."""
+    """Add a parameter. Use period_type for calendar increments in a date range."""
 
     editor = get_editor()
     return editor.add_parameter(
@@ -519,6 +559,7 @@ def add_parameter(
         internal_name=internal_name or None,
         alias=alias or None,
         allowed_aliases=allowed_aliases,
+        **({"period_type": period_type} if period_type is not None else {}),
     )
 
 
@@ -573,10 +614,13 @@ def apply_worksheet_refactor(
 
 
 @server.tool()
-def set_worksheet_caption(worksheet_name: str, caption: str) -> str:
-    """Set or clear a plain-text worksheet caption."""
-
+def set_worksheet_caption(
+    worksheet_name: str, caption: str = "", runs: list[dict] | None = None,
+) -> str:
+    """Set plain text or formatted literal runs. Use show_caption on a worksheet layout node."""
     editor = get_editor()
+    if runs is not None:
+        return editor.set_worksheet_caption(worksheet_name, caption, runs=runs)
     return editor.set_worksheet_caption(worksheet_name, caption)
 
 
@@ -598,10 +642,12 @@ def set_worksheet_hidden(worksheet_name: str, hidden: bool = True) -> str:
 @server.tool()
 def configure_map_selection(
     worksheet_name: str, tool: str = "drive_time", show_toolbar: bool = True,
+    lock_navigation: bool | None = None,
 ) -> str:
-    """Set native Drive Time selection for a map and its dashboard viewpoints."""
+    """Select drive_time or rectangle. Optionally lock navigation and map search."""
     return get_editor().configure_map_selection(
-        worksheet_name, tool=tool, show_toolbar=show_toolbar
+        worksheet_name, tool=tool, show_toolbar=show_toolbar,
+        lock_navigation=lock_navigation,
     )
 
 
@@ -778,6 +824,8 @@ def configure_layered_chart(
 
     sort_mode='computed' orders dimension members before table calculations;
     'shelf' explicitly selects shelf sorting, and 'auto' retains default routing.
+    RUNNINGPERCENT(SUM(Sales), Category) applies running sum and percent of
+    total over an explicitly bound dimension. COUNTD and COUNT are also supported.
     table_calc_context gives explicit overrides a local native instance identity,
     including map calculations whose dimensions live on mark detail shelves.
     """
@@ -835,6 +883,10 @@ def configure_worksheet_style(
     hide_sort_controls: bool | None = None,
 ) -> str:
     """Apply worksheet-level styling: background color, axis/grid/border visibility.
+
+    map_style accepts map_style, washout, layers and declare_vector_style.
+    Set declare_vector_style to false to preserve the workbook's existing
+    map rendering features when applying styles to an older map.
 
     pane_mark_style accepts mark-labels-range-field as a public field expression
     and resolves its native qualified reference for min/max labels.
@@ -1009,7 +1061,7 @@ def add_dashboard(
     height: int = 800,
     layout: str | dict = "auto",
 ) -> str:
-    """Create a dashboard combining multiple worksheets.
+    """Create a dashboard combining multiple worksheets. For ranges, add sizing_mode=range, min_width and min_height to layout. Width and height are upper bounds.
 
     Recommended workflow for complex dashboards:
     1. Call list_worksheets to lock worksheet names
@@ -1022,6 +1074,8 @@ def add_dashboard(
     - dict: Custom declarative layout tree passed inline
       Native set control (mode dropdown or checkdropdown): {"type": "set_control", "field": "Set name", "worksheet": "View", "mode": "dropdown"}
       Native Web Page: {"type": "web", "url": "https://example.org"}
+      Packaged PNG/JPEG: {"type": "bitmap", "data_base64": "..."} (save .twbx)
+        Image navigation: {"type": "navigation_button", "target_dashboard": "Home", "data_base64": "...", "tooltip_text": "Home"} (.twbx)
     - "auto" (default): Simple vertical fallback — use layout dict or layout file for mixed layouts
     - "vertical": All worksheets stacked vertically
     - "horizontal": All worksheets side-by-side
@@ -1083,12 +1137,16 @@ def add_dashboard_action(
     target_sheets: list[str] | None = None,
     target_dashboard: str = "",
     target_web_zone: str | None = None,
+    single_select: bool = False,
+    action_scope: str = "dashboard",
 ) -> str:
     """Add a filter, highlight, URL, navigation, or parameter dashboard action.
 
     For ``action_type="parameter"``, provide ``source_field``,
     ``target_parameter``, and a Tableau-serialized ``clear_value`` such as
     ``d:2026-02-12``, ``i:0``, or ``s:LROOT:All``.
+    Filter actions support single_select and dashboard, worksheet, or
+    datasource action_scope. Non-dashboard scope uses a single target sheet.
     For URL actions, ``target_web_zone`` selects an existing web layout node
     by its ``name`` on this dashboard, using Tableau's specific-zone routing.
     """
@@ -1113,6 +1171,8 @@ def add_dashboard_action(
         target_sheets=target_sheets,
         target_dashboard=target_dashboard,
         target_web_zone=target_web_zone,
+        single_select=single_select,
+        action_scope=action_scope,
     )
 
 
@@ -1669,9 +1729,14 @@ def set_measure_name_aliases(worksheet_name: str, mapping: dict[str, str]) -> st
 
 
 @server.tool()
-def enable_automatic_phone_layout(dashboard_name: str, worksheet_height: int = 280) -> str:
-    """Derive a scrolling Phone layout from the default dashboard objects."""
-    return get_editor().enable_automatic_phone_layout(dashboard_name, worksheet_height)
+def enable_automatic_phone_layout(
+    dashboard_name: str,
+    worksheet_height: int = 280,
+    worksheet_heights: dict[str, int | None] | None = None,
+) -> str:
+    """Stack dashboard sheets on Phone with optional height overrides, null to omit."""
+    options = {} if worksheet_heights is None else {"worksheet_heights": worksheet_heights}
+    return get_editor().enable_automatic_phone_layout(dashboard_name, worksheet_height, **options)
 
 
 @server.tool()
@@ -1687,18 +1752,37 @@ def configure_custom_label(worksheet_name: str, runs: list[dict], pane_index: in
 
 
 @server.tool()
-def configure_custom_tooltip(worksheet_name: str, runs: list[dict], pane_index: int = 0) -> str:
-    """Set formatted text/field runs or embedded sheets with explicit filter_fields."""
-    return get_editor().configure_custom_tooltip(worksheet_name, runs, pane_index=pane_index)
+def add_background_image(
+    x_field: str, y_field: str, data_base64: str, left: float, right: float,
+    bottom: float, top: float, show_entire_image: bool = True,
+) -> str:
+    """Map inline image bytes to numeric fields and fixed coordinates with unlocked aspect ratio."""
+    return get_editor().add_background_image(x_field, y_field, data_base64, left=left, right=right,
+        bottom=bottom, top=top, show_entire_image=show_entire_image)
+
+
+@server.tool()
+def configure_density_palette(worksheet_name: str, palette: str, pane_index: int = 0) -> str:
+    """Set a native density palette for a Heatmap pane in a layered chart."""
+    return get_editor().configure_density_palette(worksheet_name, palette, pane_index=pane_index)
+
+
+@server.tool()
+def configure_custom_tooltip(worksheet_name: str, runs: list[dict], pane_index: int = 0,
+                             show_buttons: bool | None = None) -> str:
+    """Set rich text or embedded sheets and optionally control command buttons."""
+    opts = {} if show_buttons is None else {"show_buttons": show_buttons}
+    return get_editor().configure_custom_tooltip(worksheet_name, runs, pane_index=pane_index, **opts)
 
 
 @server.tool()
 def add_dashboard_toggle_button(
     dashboard_name: str, target_worksheets: list[str] | None = None, caption_shown: str = "Hide",
     caption_hidden: str = "Show", initially_hidden: bool = False, position: dict | None = None,
-    target_parameters: list[str] | None = None,
+    target_parameters: list[str] | None = None, use_default_icons: bool = False,
 ) -> str:
-    """Show/hide a dedicated dashboard sheet container with a native button."""
+    """Show/hide a floating panel with Tableau icons or text captions."""
+    opts = {} if use_default_icons is False else {"use_default_icons": use_default_icons}
     return get_editor().add_dashboard_toggle_button(dashboard_name, target_worksheets,
         caption_shown=caption_shown, caption_hidden=caption_hidden,
-        initially_hidden=initially_hidden, position=position, target_parameters=target_parameters)
+        initially_hidden=initially_hidden, position=position, target_parameters=target_parameters, **opts)

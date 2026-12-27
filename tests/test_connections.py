@@ -470,10 +470,10 @@ def test_excel_connection_updates_calculation_references_to_local_names(
     assert calc.get("formula") == "SUM([Profit]) / SUM([Sales])"
 
 
-def test_schema_validation_downgrades_known_workbook_tail_issue(superstore_template):
+def test_template_validates_without_optional_explain_data(superstore_template):
     result = validate_against_schema(LET.parse(str(superstore_template)).getroot())
-    assert result.compatibility_only is True
-    assert result.to_text().startswith("WARN")
+    assert result.schema_available and result.valid
+    assert result.compatibility_warnings == []
 
 
 def test_set_hyper_connection_infers_lat_lon_geographic_roles(tmp_path):

@@ -29,7 +29,10 @@ def copy_default_device_layout(editor, dashboard_name, device_name="Phone"):
     return f"Copied default layout to '{device_name}' for '{dashboard_name}'"
 
 
-def enable_automatic_phone_layout(editor, dashboard_name, worksheet_height=280):
+def enable_automatic_phone_layout(
+    editor, dashboard_name, worksheet_height=280, worksheet_heights=None
+):
+    """Stack dashboard leaves. A null height omits only that worksheet on Phone."""
     if (
         isinstance(worksheet_height, bool)
         or not isinstance(worksheet_height, int)
@@ -48,18 +51,36 @@ def enable_automatic_phone_layout(editor, dashboard_name, worksheet_height=280):
         raise ValueError(
             "An automatic phone layout requires a populated default dashboard"
         )
+    def is_worksheet(node):
+        kind = node.get("type-v2", node.get("type", ""))
+        return bool(node.get("name")) and kind in {"NONE", "", "worksheet"}
+
+    overrides = {} if worksheet_heights is None else worksheet_heights
+    if not isinstance(overrides, dict):
+        raise ValueError("worksheet_heights must be a mapping of sheet names to heights")
+    present = {node.get("name") for node in leaves if is_worksheet(node)}
+    for name, height in overrides.items():
+        if not isinstance(name, str) or name not in present:
+            raise ValueError(f"Unknown worksheet in dashboard: {name!r}")
+        if height is not None and (
+            isinstance(height, bool) or not isinstance(height, int) or height <= 0
+        ):
+            raise ValueError("Each worksheet height must be a positive integer or None")
+
     children = []
     for original in leaves:
         clone = copy.deepcopy(original)
-        kind = clone.get("type-v2", clone.get("type", ""))
-        height = (
-            worksheet_height
-            if clone.get("name") and kind in {"NONE", "", "worksheet"}
-            else max(24, round(default_height * int(clone.get("h", 0)) / 100000))
-        )
+        if is_worksheet(clone):
+            height = overrides.get(clone.get("name"), worksheet_height)
+            if height is None:
+                continue
+        else:
+            height = max(24, round(default_height * int(clone.get("h", 0)) / 100000))
         clone.set("fixed-size", str(height))
         clone.set("is-fixed", "true")
         children.append((clone, height))
+    if not children:
+        raise ValueError("At least one object must remain on the phone layout")
     height = sum(size for _, size in children) + 16
     layouts = dashboard.find("devicelayouts")
     if layouts is None:

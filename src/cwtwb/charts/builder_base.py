@@ -382,6 +382,13 @@ class BaseChartBuilder:
                 src_calc = self._datasource.find(f"column[@name='{ci.column_local_name}']/calculation")
                 if src_calc is not None and src_calc.find("table-calc") is not None:
                     self._add_table_calculation_metadata(ci_el, src_calc, ds_name)
+                if ci.running_percent_order:
+                    if not any(other.instance_name == ci.running_percent_order for other in instances.values()):
+                        raise ValueError("RUNNINGPERCENT addressing dimension must be bound in the view")
+                    order = self.field_registry.resolve_full_reference(ci.running_percent_order)
+                    settings = {"ordering-type": "Field", "ordering-field": order}
+                    etree.SubElement(ci_el, "table-calc", type="CumTotal", aggregation="Sum", **settings)
+                    etree.SubElement(ci_el, "table-calc", type="PctTotal", **settings)
                 instance_elements.append(ci_el)
 
         for el in sorted(column_elements, key=lambda e: e.get("name", "")):
