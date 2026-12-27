@@ -4,15 +4,28 @@
   <img src="https://raw.githubusercontent.com/aidatacooper/cwtwb/main/docs/assets/readme/logo.png" alt="Datacooper logo" width="220" />
 </p>
 
-> Tableau workbook engineering for reproducible `.twb` / `.twbx` generation, validation, and migration.
+> Build editable Tableau workbooks with Python or an MCP client.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/aidatacooper/cwtwb/main/docs/assets/readme/hero.png" alt="cwtwb hero image" width="1200" />
 </p>
 
-**cwtwb** is a Python toolkit and Model Context Protocol (MCP) server for building Tableau Desktop workbooks from code or agent tool calls.
+[中文](README.zh-CN.md) · [Run the CSV example](docs/guide.md#python-api) · [133 worked examples](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133) · [Changelog](CHANGELOG.md#unreleased)
 
-It is meant to be a **workbook engineering layer**, not a conversational analytics agent. The focus is reproducibility, inspectability, and safe automation in local workflows, scripts, and CI.
+**cwtwb** turns data and chart specifications into native `.twb` and `.twbx` files. Build worksheets, connect dashboard actions and validate the saved workbook from a script or AI agent.
+
+## Learn from real workbooks
+
+| Task | Workout Wednesday source |
+| --- | --- |
+| Inspect products bought together | [2018-W14](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133/cases/2018-W14) |
+| Connect a calendar to regional sales | [2019-W02](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133/cases/2019-W02) |
+| Navigate between trend and radar views | [2019-W07](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133/cases/2019-W07) |
+| Plot pitch density over a background image | [2026-W48](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133/cases/2026-W48) |
+
+All **133** cases rebuilt locally and passed their Python checks. The separate Desktop and Cloud review accepted **130** and excluded **3** for platform requirements. Each case includes a builder, a verifier and input hashes. Bring your own authorized data for replay.
+
+For the latest tooltip, layout and map controls, use the [tested source revision](docs/guide.md#python-api). The install section below also covers earlier releases.
 
 ### Design Workflow Reference
 
@@ -37,8 +50,6 @@ The `cw` in `cwtwb` comes from `Cooper Wenhua`.
 [![Source](https://img.shields.io/badge/Source-GitHub-181717?style=flat-square)](https://github.com/aidatacooper/cwtwb)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-green?style=flat-square)](https://github.com/aidatacooper/cwtwb/blob/main/LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square)](https://www.python.org/)
-
-The development branch adds native dashboard navigation images, shared filters, area annotations and pane-aware tooltips. See the [unreleased changes](CHANGELOG.md#unreleased) and [tooltip regression example](tests/test_custom_tooltip_instance.py).
 
 ## Star History
 
