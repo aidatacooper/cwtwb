@@ -18,6 +18,7 @@
 
 | 想实现的功能 | Workout Wednesday 源码 |
 | --- | --- |
+| 切换客户，查看子类别树图与订单销售额、利润 | [可运行的 Python 示例](examples/scripts/customer_orders.py) |
 | 分析同一订单中的商品组合 | [2018-W14](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133/cases/2018-W14) |
 | 用日历选区联动区域销售 | [2019-W02](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133/cases/2019-W02) |
 | 在趋势图和雷达图页面之间导航 | [2019-W07](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133/cases/2019-W07) |
