@@ -101,3 +101,9 @@ For a spatial parameter action, pass `aggregation="collect"`,
 The writer declares the target dependency even on a sheet that uses no
 formula referencing the parameter. A clear value, if supplied, must be a
 serialized geography.
+
+## Pages slider
+
+On a `currpage` layout node, use `show_slider=True` to allow scrubbing
+through pages or `False` to hide the slider. Omit the key for Tableau's
+default. This setting is independent of `loop` and `initial_page`.
