@@ -206,7 +206,7 @@ def _manifest_encodings(parent, encodings):
             if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
                 raise ValueError("max_count must be a positive integer")
             etree.SubElement(encoding, "fields", {"max-count": str(limit)})
-        slots[slot] = limit
+        slots[slot] = spec
     return slots
 
 
@@ -397,7 +397,8 @@ def add_worksheet_extension(editor, worksheet_name, manifest, bindings, settings
     for slot, expressions in bindings.items():
         if not isinstance(expressions, list) or not expressions:
             raise ValueError(f"'{slot}' requires a list of field expressions")
-        limit = slots[slot]
+        slot_spec = slots[slot]
+        limit = slot_spec.get("max_count")
         if limit is not None and len(expressions) > limit:
             raise ValueError(f"'{slot}' exceeds its max_count")
         for expression in expressions:
@@ -406,12 +407,31 @@ def add_worksheet_extension(editor, worksheet_name, manifest, bindings, settings
             if virtual in {"Measure Names", ":Measure Names", "Measure Values", "Multiple Values"}:
                 if not has_measure_values:
                     raise ValueError("Virtual extension fields require configured measure_values")
-                name = "[:Measure Names]" if virtual.endswith("Names") else "[Multiple Values]"
+                names = virtual.endswith("Names")
+                name = "[:Measure Names]" if names else "[Multiple Values]"
+                datatype = "string" if names else "numeric"
+                role = "discrete-dimension" if names else "continuous-measure"
             else:
                 ci = registry.parse_expression(registry.default_view_expression(expression))
                 name = ci.instance_name
                 if name not in instances:
                     raise ValueError(f"Field '{expression}' must already be used by the worksheet")
+                column = next((col for col in dependencies.findall("column")
+                               if col.get("name") == ci.column_local_name), None)
+                datatype = column.get("datatype") if column is not None else None
+                category = column.get("role") if column is not None else None
+                if ci.derivation in {"Count", "CountD", "CountDistinct", "Sum", "Avg", "Average"}:
+                    datatype, category = "numeric", "measure"
+                elif datatype in ("integer", "real"):
+                    datatype = "numeric"
+                elif datatype in ("date", "datetime"):
+                    datatype = "temporal"
+                axis = "continuous" if ci.ci_type == "quantitative" else "discrete"
+                role = f"{axis}-{category}" if category else None
+            if "data_types" in slot_spec and datatype not in slot_spec["data_types"]:
+                raise ValueError(f"{expression} does not match data_types for {slot}")
+            if "role_types" in slot_spec and role not in slot_spec["role_types"]:
+                raise ValueError(f"{expression} does not match role_types for {slot}")
             custom.append(etree.Element("custom", {
                 "custom-type-name": slot,
                 "column": registry.resolve_full_reference(name),

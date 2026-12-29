@@ -903,7 +903,7 @@ def configure_worksheet_style(
     animation_enabled: bool | None = None,
     animation_duration: float | None = None,
 ) -> str:
-    """Apply worksheet-level styling: background color, axis/grid/border visibility.
+    """Apply worksheet styling including animation state and duration in seconds.
 
     map_style accepts map_style, washout, layers and declare_vector_style.
     Set declare_vector_style to false to preserve the workbook's existing
@@ -1795,7 +1795,7 @@ def enable_automatic_phone_layout(
     *, text_replacements: dict[str, str] | None = None,
     titled_worksheets: list[str] | None = None,
 ) -> str:
-    """Stack dashboard sheets on Phone with optional height overrides, null to omit."""
+    """Set phone-only text replacements, worksheet titles and heights. A null height omits the sheet."""
     options = {} if worksheet_heights is None else {"worksheet_heights": worksheet_heights}
     if text_replacements is not None:
         options["text_replacements"] = text_replacements

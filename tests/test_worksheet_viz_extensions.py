@@ -81,10 +81,15 @@ def test_worksheet_extension_identifies_ordered_native_detail_fields(configured,
     assert not validate_against_schema(root).errors
 
 
-@pytest.mark.parametrize("bindings", [{"unknown": ["SUM(Sales)"]}, {"center": ["AVG(Sales)"]},
+@pytest.mark.parametrize("bindings", [{"unknown": ["SUM(Sales)"]}, {"center": ["Measure Names"]}, {"center": ["AVG(Sales)"]},
                                       {"center": ["SUM(Sales)", "SUM(Quantity)"]}])
 def test_worksheet_extension_rejects_invalid_bindings_atomically(configured, extension_manifest, bindings):
     before = etree.tostring(configured.root)
     with pytest.raises(ValueError):
         configured.add_worksheet_extension("Example", extension_manifest, bindings)
     assert etree.tostring(configured.root) == before
+
+def test_extension_slot_respects_declared_role(configured, extension_manifest):
+    extension_manifest["encodings"][2]["role_types"] = ["discrete-measure"]
+    with pytest.raises(ValueError, match="role_types"):
+        configured.add_worksheet_extension("Example", extension_manifest, {"center": ["SUM(Sales)"]})
