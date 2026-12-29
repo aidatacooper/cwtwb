@@ -1,6 +1,6 @@
 # Working with the new workbook controls
 
-These examples target the source revision containing these changes. Check your installed build before using them. The Python editor and workbook MCP tools share the option names. For a complete working example of an extension manifest, see [the packaging tests](../tests/test_worksheet_viz_extensions.py).
+These examples use `cwtwb==0.29.0a5`. For the Hyper examples, install `cwtwb[examples]==0.29.0a5`. The Python editor and workbook MCP tools share the option names. For a complete working example of an extension manifest, see [the packaging tests](../tests/test_worksheet_viz_extensions.py).
 
 ## Choosing an API
 

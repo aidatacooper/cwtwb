@@ -10,7 +10,7 @@
   <img src="https://raw.githubusercontent.com/aidatacooper/cwtwb/main/docs/assets/readme/hero.png" alt="cwtwb hero image" width="1200" />
 </p>
 
-[English](README.md) · [运行 CSV 示例](docs/guide.zh-CN.md#python-api) · [133 个实战案例](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133) · [更新日志](CHANGELOG.md#unreleased)
+[English](README.md) · [运行 CSV 示例](docs/guide.zh-CN.md#python-api) · [133 个实战案例](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133) · [更新日志](https://github.com/aidatacooper/cwtwb/blob/v0.29.0a5/CHANGELOG.md)
 
 **cwtwb** 可以将数据和图表配置写入原生 `.twb` 和 `.twbx` 文件。通过 Python 脚本或 AI 助手创建工作表、配置仪表板联动，并校验保存后的工作簿。
 
@@ -26,7 +26,7 @@
 
 **133 题**均已在本地重建并通过各自的 Python 检查。另一次 Desktop 与 Cloud 终验中，**130 题通过，3 题因平台要求未纳入**。每题公开构建脚本、验证脚本和输入校验值，重建时需自行准备有权使用的数据。
 
-如需使用新的提示字段、布局与地图接口，请按[已验证源码版本](docs/guide.zh-CN.md#python-api)安装。下方安装说明也涵盖较早的发行版。
+[351 份历史工作簿复核](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/modernized/history)记录了构建脚本、验证方式和使用的 SDK 提交。
 
 ### 设计工作流参考
 
@@ -60,16 +60,13 @@ cwtwb 与 Adam Mico、Salesforce、Tableau 均无隶属关系。
 
 ### 安装
 
-预发布版 **0.29.0a4** 修复线型样式缺少 `PatternedLineMarks` 声明的问题，
-避免生成的工作簿因此无法在 Tableau Desktop 中打开；分层图表的 tooltip 也会
-保留仅绑定到其他 pane 坐标轴的指标。此版本保留 0.29.0a3 的
-Drive Time 地图工具配置、地图图层独立数据源和命名嵌入网页区域 URL action 能力。
-详见[功能使用指南](https://github.com/aidatacooper/cwtwb/blob/main/docs/map-and-web-authoring.md)
-和[更新日志](https://github.com/aidatacooper/cwtwb/blob/main/CHANGELOG.md)。
+预发布版 **0.29.0a5** 支持跨图层共用日期或数值参考线、按参数缩放坐标轴、合并同结构的 Excel 工作表，以及按时间范围连接 Hyper 表。
+可以在地图上按指定顺序连接路径，也可以保存仪表板的初始选择，添加图片、PDF 和 PowerPoint 导出按钮。
+详见[工作簿控件示例](https://github.com/aidatacooper/cwtwb/blob/v0.29.0a5/docs/workbook-controls.md)和[更新日志](https://github.com/aidatacooper/cwtwb/blob/v0.29.0a5/CHANGELOG.md)。
 
 ```bash
-pip install --upgrade cwtwb==0.29.0a4
-uvx --from cwtwb==0.29.0a4 cwtwb
+python -m pip install --upgrade cwtwb==0.29.0a5
+uvx --from cwtwb==0.29.0a5 cwtwb
 ```
 
 如果使用稳定版通道：
@@ -81,13 +78,13 @@ pip install cwtwb
 如果需要内置的 Hyper 示例：
 
 ```bash
-pip install "cwtwb[examples]"
+python -m pip install --upgrade "cwtwb[examples]==0.29.0a5"
 ```
 
 如果需要云端验证（上传到 Tableau Cloud/Server）：
 
 ```bash
-pip install "cwtwb[validate]"
+python -m pip install --upgrade "cwtwb[validate]==0.29.0a5"
 ```
 
 ### 作为 MCP Server 运行
@@ -227,7 +224,7 @@ generate_layout_yaml("output/layout.yaml", layout_tree, ascii_preview)
 - `layout_schema`：规范的 dashboard layout tree
 - `_ascii_layout_preview`：可选的人类/Agent 审阅辅助信息
 
-## 主分支新增能力
+## 0.29.0a5 新增能力
 
 一行代码即可让多个图层[共用日期参考线](docs/workbook-controls.md#shared-date-lines)，例如给累计销售额和移动平均线标出每年年初。
 
@@ -236,7 +233,7 @@ generate_layout_yaml("output/layout.yaml", layout_tree, ascii_preview)
 地图动作支持收集选中的几何对象，发散色阶支持两侧独立缩放和自定义调色板。
 
 [工作簿控件与可运行示例](docs/workbook-controls.md) 涵盖动态参数、区间连接、地图视野联动、工作表扩展和手机布局。
-编辑器会校验参数引用，更新提示失败时保留原内容。使用这些功能需要安装包含本次变更的源码版本，已发布的 Alpha 版功能范围不同。
+编辑器会校验参数引用，更新提示失败时保留原内容。
 
 ## 亮点
 
