@@ -1698,8 +1698,16 @@ class ConnectionsMixin:
         filepath: str,
         sheet_name: str = "",
         fields: list[dict[str, Any]] | None = None,
+        *,
+        union_sheets: list[str] | None = None,
     ) -> str:
-        """Configure the datasource to use a local Excel file."""
+        """Connect one Excel sheet or union sheets with the same ordered headers."""
+        if union_sheets is not None:
+            if sheet_name or fields is not None:
+                raise ValueError("Use union_sheets without sheet_name or fields")
+            from .physical_union import set_excel_union_connection
+
+            return set_excel_union_connection(self, filepath, union_sheets)
 
         # Update datasource caption to match the Excel filename (without extension)
         from pathlib import Path as _Path

@@ -490,6 +490,12 @@ editor.configure_chart(
 )
 ```
 
+### 合并 Excel 工作表
+
+使用 `editor.set_excel_connection("sales.xlsx", union_sheets=["2024", "2025"])`
+将同一份文件内至少两张不同的工作表按行合并。各表的列名和顺序须一致。
+Tableau 执行原生 UNION ALL，保留来源工作表和表名。MCP 工具和 Excel 运行配置也支持该选项。
+
 ## License
 
 AGPL-3.0

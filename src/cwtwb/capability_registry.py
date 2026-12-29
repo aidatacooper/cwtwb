@@ -464,7 +464,7 @@ CAPABILITY_SPECS: tuple[CapabilitySpec, ...] = (
         level="core",
         canonical="excel-direct",
         aliases=("excel",),
-        rationale="Supported connection type in the zero-config default flow.",
+        rationale="Single sheet or native UNION ALL across matching workbook sheets.",
     ),
     CapabilitySpec(
         key="hyper",

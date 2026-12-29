@@ -558,6 +558,13 @@ editor.configure_chart(
 )
 ```
 
+### Combine Excel worksheets
+
+Use `editor.set_excel_connection("sales.xlsx", union_sheets=["2024", "2025"])`
+for a native UNION ALL of sheets in one workbook. Use two or more distinct
+sheets with the same ordered headers. The output retains the source sheet
+and table names. The MCP tool and Excel run spec accept the same option.
+
 ## Documentation
 
 - [Guide](https://github.com/aidatacooper/cwtwb/blob/main/docs/guide.md)
