@@ -165,3 +165,22 @@ def test_invalid_dashboard_page_control_leaves_existing_dashboard_intact():
             {"type": "currpage", "worksheets": ["Viz"]},
         ]})
     assert editor.root.find('./dashboards/dashboard[@name="Dashboard"]') is original
+
+
+@pytest.mark.parametrize("setting,expected", [(True, "1"), (False, "0"), (None, None)])
+def test_page_control_slider_is_optional(setting, expected, tmp_path):
+    editor = _editor()
+    editor.set_pages_shelf("Viz", ["Year Dim"])
+    card = {"type": "currpage", "worksheets": ["Viz"]}
+    if setting is not None:
+        card["show_slider"] = setting
+    layout = {"type": "vertical", "children": [{"type": "worksheet", "name": "Viz"}, card]}
+    editor.add_dashboard("Dashboard", layout=layout)
+    zone, = editor.root.xpath('./dashboards/dashboard/zones//zone[@type-v2="currpage"]')
+    assert zone.get("slider") == expected
+    editor.save(str(tmp_path / "slider.twb"))
+    assert not validate_against_schema(editor.root).errors
+    card["show_slider"] = 1
+    with pytest.raises(ValueError, match="show_slider"):
+        editor.add_dashboard("Dashboard", layout=layout)
+    assert zone.getparent() is not None

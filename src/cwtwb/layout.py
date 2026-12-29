@@ -304,6 +304,8 @@ def render_flex_node(
         zone.set("count", str(len(others)))
         zone.set("synchronized", str(int(bool(others))))
         zone.set("looped", str(int(node.page_loop)))
+        if node.show_slider is not None:
+            zone.set("slider", str(int(node.show_slider)))
         for index, worksheet in enumerate(others, start=1):
             zone.set(f"name{index}", worksheet)
     elif node.type in ("color", "size"):
@@ -715,6 +717,8 @@ def validate_page_controls(layout: dict[str, Any], editor) -> dict[str, int]:
             raise ValueError("currpage worksheets must be distinct worksheets in the dashboard layout")
         if not isinstance(node.get("loop", False), bool):
             raise ValueError("currpage loop must be boolean")
+        if "show_slider" in node and not isinstance(node["show_slider"], bool):
+            raise ValueError("currpage show_slider must be boolean")
         shelves = [
             tuple(editor._find_worksheet(name).xpath("./table/pages/column/text()"))
             for name in worksheets
