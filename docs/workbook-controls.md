@@ -107,3 +107,10 @@ serialized geography.
 On a `currpage` layout node, use `show_slider=True` to allow scrubbing
 through pages or `False` to hide the slider. Omit the key for Tableau's
 default. This setting is independent of `loop` and `initial_page`.
+
+## Ordered map paths
+
+With `map_layer_mode="native"`, a Line or Polygon layer can bind an ordering
+field in addition to geometry. For a route, use
+`{"mark_type": "Line", "geometry": "Location", "detail": "Route", "path": "Stop number"}`.
+Declare the stop number as an ordinal field. Other layers keep their own encodings.

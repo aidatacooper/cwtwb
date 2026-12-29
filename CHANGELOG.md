@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Workbook authoring
 
+- Bind path order on native line and polygon map layers.
 - Show or hide the slider on a Pages control.
 - Save dashboard mark selections, embed image/PDF/PowerPoint export buttons and collect geometry into a spatial parameter.
 - Declare an ordered diverging palette for custom colors with `palette_type`.

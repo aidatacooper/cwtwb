@@ -320,3 +320,33 @@ def test_native_shape_field_has_its_own_dependency_and_pane():
     )
     assert shape.get("column").endswith("." + instance.get("name"))
     assert not table.xpath("panes/pane/encodings/lod[contains(@column, 'Category')]")
+
+
+@pytest.mark.parametrize("mark", ["Line", "Polygon"])
+def test_native_path_binds_only_the_requested_layer(mark, tmp_path):
+    from cwtwb.validator import validate_against_schema
+
+    editor = make()
+    editor.add_calculated_field("Sequence", "1", datatype="integer", role="dimension", field_type="ordinal")
+    editor.configure_chart(
+        "Map", "Map", geographic_field="Country/Region", map_layer_mode="native",
+        map_layers=[layers()[0], {"mark_type": mark, "path": "Sequence", "detail": "Chosen Area"}],
+    )
+    editor.save(str(tmp_path / "map.twb"))
+    root = editor.root
+    check = validate_against_schema(root)
+    assert check.schema_available and not check.errors, check.errors
+    pane, = root.xpath(".//worksheet/table/panes/pane[encodings/path]")
+    assert pane.find("mark").get("class") == mark
+    instance = pane.find("encodings/path").get("column").split("].[")[-1]
+    ref = "[" + instance
+    assert root.xpath(".//worksheet/table/view/datasource-dependencies/column-instance[@name=$ref]", ref=ref)
+
+
+@pytest.mark.parametrize("mark,path", [("Circle", "Sequence"), ("Line", ""), ("Line", ["Sequence"])])
+def test_invalid_path_rejected(mark, path):
+    with pytest.raises(ValueError, match="path"):
+        make().configure_chart(
+            "Map", "Map", geographic_field="Country/Region", map_layer_mode="native",
+            map_layers=[{"mark_type": mark, "path": path}],
+        )
