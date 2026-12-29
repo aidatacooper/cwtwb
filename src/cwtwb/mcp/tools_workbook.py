@@ -388,9 +388,30 @@ def set_shape_palette(field: str, shapes: dict[str, str], palette: str = "Custom
 
 
 @server.tool()
-def initialize_dashboard_filter_action(dashboard_name: str, action_name: str, members: dict[str, list]) -> str:
-    """Initialize an existing native filter action's targets with overridable members."""
-    return get_editor().initialize_dashboard_filter_action(dashboard_name, action_name, members)
+def initialize_dashboard_filter_action(
+    dashboard_name: str, action_name: str, members: dict[str, list] | None = None,
+    mode: str = "members",
+) -> str:
+    """Initialize filter targets. Use mode all, empty or members (null selects NULL)."""
+    return get_editor().initialize_dashboard_filter_action(
+        dashboard_name, action_name, members, mode=mode
+    )
+
+
+@server.tool()
+def set_manual_sort(
+    worksheet_name: str, field: str, members: list, direction: str = "ASC"
+) -> str:
+    """Use a typed member order for a discrete field on a configured sheet."""
+    return get_editor().set_manual_sort(worksheet_name, field, members, direction)
+
+
+@server.tool()
+def set_total_position(
+    worksheet_name: str, rows: str | None = None, columns: str | None = None
+) -> str:
+    """Position totals at top or bottom and left or right independently."""
+    return get_editor().set_total_position(worksheet_name, rows=rows, columns=columns)
 
 
 @server.tool()
@@ -551,8 +572,10 @@ def add_parameter(
     alias: str = "",
     allowed_aliases: dict[str, str] | None = None,
     period_type: str | None = None,
+    source_field: str | None = None,
+    default_value_field: str | None = None,
 ) -> str:
-    """Add a parameter. Use period_type for calendar increments in a date range."""
+    """Use source_field and default_value_field to refresh a parameter on open, or period_type for fixed calendars."""
 
     editor = get_editor()
     return editor.add_parameter(
@@ -568,6 +591,8 @@ def add_parameter(
         internal_name=internal_name or None,
         alias=alias or None,
         allowed_aliases=allowed_aliases,
+        **({"source_field": source_field} if source_field is not None else {}),
+        **({"default_value_field": default_value_field} if default_value_field is not None else {}),
         **({"period_type": period_type} if period_type is not None else {}),
     )
 

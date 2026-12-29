@@ -575,7 +575,7 @@ class BaseChartBuilder:
                         reference = parsed.column_local_name
                     return f"[{ds_name}].{reference}"
                 parsed = self.field_registry.parse_expression(expression)
-                reference = parsed.instance_name if parsed.derivation in {"InOut", *_TEMPORAL_DERIVATIONS, "Day-Trunc", "Month-Trunc", "Quarter-Trunc", "Year-Trunc"} else parsed.column_local_name
+                reference = parsed.instance_name if parsed.derivation in {"InOut", *_TEMPORAL_DERIVATIONS, "Day-Trunc", "Week-Trunc", "Month-Trunc", "Quarter-Trunc", "Year-Trunc"} else parsed.column_local_name
                 return f"[{ds_name}].{reference}"
 
             for specification in specifications:

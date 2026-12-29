@@ -112,6 +112,8 @@ class ParametersMixin:
         alias: Optional[str] = None,
         allowed_aliases: Optional[dict[str, str]] = None,
         period_type: Optional[str] = None,
+        source_field: str | None = None,
+        default_value_field: str | None = None,
     ) -> str:
         """Add a parameter to the workbook.
 
@@ -124,6 +126,8 @@ class ParametersMixin:
             datatype: Data type: real/integer/string/date/boolean/spatial.
             default_value: Default/current value. Use WKT for spatial values.
             domain_type: "any", "range" or "list". Spatial parameters require "any".
+            source_field: Refresh a list or range from this field on workbook open.
+            default_value_field: Same-typed single-value field for the opening value.
             min_value: Minimum value (range mode).
             max_value: Maximum value (range mode).
             granularity: Step size (range mode).
@@ -149,6 +153,18 @@ class ParametersMixin:
                 raise ValueError("Spatial parameter default_value must be WKT, such as POINT EMPTY")
             default_value = default_value.strip()
 
+        bindings = {}
+        if source_field is not None or default_value_field is not None:
+            from .table_controls import parameter_bindings
+
+            if source_field is not None and (
+                allowed_values is not None or allowed_aliases is not None
+                or min_value or max_value or granularity or period_type is not None
+            ):
+                raise ValueError("Do not mix source_field with static members, aliases or bounds")
+            bindings = parameter_bindings(
+                self, datatype, domain_type, source_field, default_value_field
+            )
         if period_type is not None:
             from .time_series import PERIOD_TYPES
 
@@ -234,7 +250,7 @@ class ParametersMixin:
         elif datatype != "spatial":
             calc.set("formula", default_value)
 
-        if domain_type == "range":
+        if domain_type == "range" and source_field is None:
             range_el = etree.SubElement(col, "range")
             if period_type is not None:
                 self._ensure_manifest_entry("ISO8601DefaultCalendarPref")
@@ -265,6 +281,13 @@ class ParametersMixin:
                 else:
                     member.set("value", v)
 
+        if bindings:
+            col.attrib.update(bindings)
+            self._ensure_manifest_entry(
+                "RefreshableParameterRanges"
+                if source_field is not None and domain_type == "range"
+                else "ParameterDefaultValues"
+            )
         params_ds.append(col)
         if datatype == "spatial":
             self._ensure_manifest_entry(SPATIAL_PARAMETER_PREFIX + "SpatialParameters")
@@ -2319,10 +2342,16 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         from .shape_assets import set_shape_palette
         return set_shape_palette(self, field, shapes, palette=palette, null_shape=null_shape)
 
-    def initialize_dashboard_filter_action(self, dashboard_name: str, action_name: str, members: dict[str, list]) -> str:
-        """Initialize a native filter action's target membership without a fixed filter."""
+    def initialize_dashboard_filter_action(
+        self, dashboard_name: str, action_name: str, members: dict[str, list] | None = None,
+        *, mode: str = "members",
+    ) -> str:
+        """Initialize action filters with explicit members, all members or an empty selection."""
         from .action_filter_initialization import initialize_dashboard_filter_action
-        return initialize_dashboard_filter_action(self, dashboard_name, action_name, members)
+
+        return initialize_dashboard_filter_action(
+            self, dashboard_name, action_name, members, mode=mode
+        )
 
     def set_field_fiscal_year_start(self, field: str, month: int) -> str:
         """Set a date field's native fiscal year starting month (1 through 12)."""
@@ -4257,6 +4286,22 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         from .area_annotation import add_area_annotation
         return add_area_annotation(self, worksheet_name, x_axis, y_axis, bounds, runs, background_color)
 
+    def set_manual_sort(
+        self, worksheet_name: str, field: str, members: list, direction: str = "ASC"
+    ) -> str:
+        """Set the native member order for one discrete worksheet field."""
+        from .table_controls import set_manual_sort
+
+        return set_manual_sort(self, worksheet_name, field, members, direction)
+
+    def set_total_position(
+        self, worksheet_name: str, *, rows: str | None = None, columns: str | None = None
+    ) -> str:
+        """Position visible totals without changing which totals are shown."""
+        from .table_controls import set_total_position
+
+        return set_total_position(self, worksheet_name, rows, columns)
+
     def set_computed_sort(self, worksheet_name: str, field: str, using: str, direction: str = "DESC") -> str:
         """Set an independent dimension sort using an aggregate already on the worksheet."""
         if direction not in ("ASC", "DESC"):
@@ -4275,22 +4320,11 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         if measure.derivation == "None" or metric.is_table_calculation:
             raise ValueError("Sort key must be aggregated before table calculations")
         column = registry.resolve_full_reference(dimension.instance_name)
-        for parent in list(view.findall("shelf-sorts")):
-            for old in list(parent):
-                if old.get("dimension-to-sort") == column:
-                    parent.remove(old)
-            if not len(parent):
-                view.remove(parent)
-        for old in list(view.findall("computed-sort")):
-            if old.get("column") == column:
-                view.remove(old)
+        from .table_controls import replace_sort
+
         tag = etree.Element("computed-sort", column=column, direction=direction,
                             using=registry.resolve_full_reference(measure.instance_name))
-        anchor = next((v for v in view if v.tag in ("slices", "aggregation")), None)
-        if anchor is None:
-            view.append(tag)
-        else:
-            anchor.addprevious(tag)
+        replace_sort(view, column, tag)
         return f"Sorted {field} by {using} {direction}"
 
     def set_named_color_palette(self, field: str, palette: str) -> str:

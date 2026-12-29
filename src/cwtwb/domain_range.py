@@ -38,6 +38,7 @@ def configure_worksheet_domain_range(
             "Day",
             "MY",
             "Day-Trunc",
+            "Week-Trunc",
             "Month-Trunc",
             "Quarter-Trunc",
             "Year-Trunc",

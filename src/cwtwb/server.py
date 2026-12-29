@@ -62,6 +62,8 @@ from .mcp_server import (
     set_hyper_connection,
     set_shape_palette,
     initialize_dashboard_filter_action,
+    set_manual_sort as set_manual_sort,
+    set_total_position as set_total_position,
     set_field_fiscal_year_start,
     set_mysql_connection,
     set_tableauserver_connection,

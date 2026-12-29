@@ -1,20 +1,25 @@
 """Initial selections for native dashboard filter actions, separate from fixed filters."""
 
-import json
-import math
 import re
 from urllib.parse import unquote
 
 from lxml import etree
 
+from .table_controls import member_literal
+
 USER = "http://www.tableausoftware.com/xml/user"
 
 
 def initialize_dashboard_filter_action(
-    editor, dashboard_name: str, action_name: str, members: dict[str, list]
+    editor, dashboard_name: str, action_name: str, members: dict[str, list] | None = None,
+    *, mode: str = "members",
 ) -> str:
     """Initialize an existing explicit-field action's target filter selection."""
-    if not isinstance(members, dict) or not members:
+    if mode not in ("all", "empty", "members"):
+        raise ValueError("mode must be members, all or empty")
+    if mode != "members" and members is not None:
+        raise ValueError("Do not supply members for all or empty initialization")
+    if mode == "members" and (not isinstance(members, dict) or not members):
         raise ValueError("members must map explicit target fields to nonempty lists")
     dashboard = next(
         (
@@ -56,8 +61,12 @@ def initialize_dashboard_filter_action(
     fields = []
     display_names = []
     selections = []
+    # Always use target-link order, even if the caller supplied a different
+    # dict order. The action group name must survive later reinitialization.
+    if members is None:
+        members = {key: [] for _, key in targets}
     for field, values in members.items():
-        if not isinstance(field, str) or not isinstance(values, list) or not values:
+        if not isinstance(field, str) or not isinstance(values, list) or (mode == "members" and not values):
             raise ValueError("Each initial field needs a nonempty member list")
         try:
             info = editor.field_registry._find_field(field)
@@ -69,28 +78,7 @@ def initialize_dashboard_filter_action(
             raise ValueError("Initial action members require dimension fields")
         serialized = []
         for value in values:
-            if info.datatype == "string":
-                if not isinstance(value, str):
-                    raise TypeError("String field members must be strings")
-                encoded = json.dumps(value, ensure_ascii=False)
-            elif info.datatype == "boolean":
-                if not isinstance(value, bool):
-                    raise TypeError("Boolean field members must be booleans")
-                encoded = "true" if value else "false"
-            elif info.datatype in {"integer", "real"}:
-                if (
-                    isinstance(value, bool)
-                    or not isinstance(value, (int, float))
-                    or not math.isfinite(value)
-                ):
-                    raise ValueError("Numeric members must be finite numbers")
-                if info.datatype == "integer" and int(value) != value:
-                    raise ValueError("Integer members cannot be fractional")
-                encoded = str(int(value)) if info.datatype == "integer" else str(value)
-            else:
-                raise ValueError(
-                    "Only string, boolean and numeric dimension members are supported"
-                )
+            encoded = member_literal(value, info.datatype)
             if encoded in serialized:
                 raise ValueError("Initial members must be unique")
             serialized.append(encoded)
@@ -101,6 +89,10 @@ def initialize_dashboard_filter_action(
         raise ValueError("Initialize all explicit action target fields together")
     if len(fields) != len(set(fields)):
         raise ValueError("Initial target fields must be distinct")
+    by_field = dict(zip(fields, zip(display_names, selections, strict=True), strict=True))
+    fields = list(dict.fromkeys(local for _, local in targets))
+    display_names = [by_field[field][0] for field in fields]
+    selections = [by_field[field][1] for field in fields]
     options = {p.get("name"): p.get("value", "") for p in command.findall("param")}
     target_name = options.get("target")
     if editor.root.find(f"worksheets/worksheet[@name='{target_name}']") is not None:
@@ -167,6 +159,12 @@ def initialize_dashboard_filter_action(
         )
         for field, values in zip(fields, selections, strict=True):
             parent = outer if outer is not None else filtering
+            if mode == "all":
+                etree.SubElement(parent, "groupfilter", function="level-members", level=field)
+                continue
+            if mode == "empty":
+                etree.SubElement(parent, "groupfilter", function="empty-level", member=field)
+                continue
             if len(values) > 1:
                 parent = etree.SubElement(parent, "groupfilter", function="union")
             for value in values:
@@ -175,8 +173,9 @@ def initialize_dashboard_filter_action(
                 )
         selection = filtering.find("groupfilter")
         selection.set(f"{{{USER}}}ui-action-filter", action.get("name"))
-        selection.set(f"{{{USER}}}ui-domain", "database")
-        selection.set(f"{{{USER}}}ui-enumeration", "inclusive")
+        if mode != "all":
+            selection.set(f"{{{USER}}}ui-domain", "database")
+        selection.set(f"{{{USER}}}ui-enumeration", "all" if mode == "all" else "inclusive")
         selection.set(f"{{{USER}}}ui-marker", "enumerate")
         view.findall("datasource-dependencies")[-1].addnext(filtering)
     return f"Initialized filter action '{action.get('caption')}' on {len(views)} worksheet(s)"

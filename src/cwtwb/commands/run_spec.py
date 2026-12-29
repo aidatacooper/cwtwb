@@ -202,6 +202,10 @@ def _apply_worksheets(editor, spec: dict[str, Any]) -> list[str]:
             messages.append(editor.configure_worksheet_domain_range(name, item["domain_range"]))
         if item.get("subtotals"):
             messages.append(editor.configure_subtotals(name, **item["subtotals"]))
+        for sort in _as_list(item.get("manual_sorts")):
+            messages.append(editor.set_manual_sort(name, **sort))
+        if "total_position" in item:
+            messages.append(editor.set_total_position(name, **item["total_position"]))
         for blend in _as_list(item.get("blends")):
             messages.append(editor.configure_datasource_blend(name, **blend))
         for label in _as_list(item.get("custom_labels")):
@@ -283,6 +287,8 @@ def run(args: Any) -> int:
         editor.clear_worksheets()
         messages.append("Cleared worksheets")
     messages.extend(_apply_connection(editor, spec.get("connection")))
+    if spec.get("parameter_fields"):
+        messages.extend(_apply_calculated_fields(editor, {"calculated_fields": spec["parameter_fields"]}))
     messages.extend(_apply_parameters(editor, spec))
     messages.extend(_apply_calculated_fields(editor, spec))
     messages.extend(_apply_sets(editor, spec))

@@ -53,6 +53,7 @@ _DERIVATION_MAP: dict[str, str] = {
     "WEEKDAY": "Weekday",
     "MY": "MY",
     "DAYTRUNC": "Day-Trunc",
+    "WEEKTRUNC": "Week-Trunc",
     "MONTHTRUNC": "Month-Trunc",
     "QUARTERTRUNC": "Quarter-Trunc",
     "YEARTRUNC": "Year-Trunc",
@@ -83,6 +84,7 @@ _DERIVATION_ABBR: dict[str, str] = {
     "Weekday": "wd",
     "MY": "my",
     "Day-Trunc": "tdy",
+    "Week-Trunc": "twk",
     "Month-Trunc": "tmn",
     "Quarter-Trunc": "tqr",
     "Year-Trunc": "tyr",
@@ -170,6 +172,7 @@ AGGREGATE_FUNCTION_PREFIXES = (
     "dateparse(",
     "my(",
     "daytrunc(",
+    "weektrunc(",
     "monthtrunc(",
     "quartertrunc(",
     "yeartrunc(",
@@ -461,6 +464,7 @@ class FieldRegistry:
             inner = self.parse_expression(discrete.group(1).strip())
             if inner.derivation not in {
                 "Day-Trunc",
+                "Week-Trunc",
                 "Month-Trunc",
                 "Quarter-Trunc",
                 "Year-Trunc",
@@ -511,7 +515,7 @@ class FieldRegistry:
 
         # Look up the field
         fi = self._find_field(field_name)
-        if derivation in {"Month-Trunc", "Quarter-Trunc", "Year-Trunc"} and fi.datatype not in {"date", "datetime"}:
+        if derivation in {"Week-Trunc", "Month-Trunc", "Quarter-Trunc", "Year-Trunc"} and fi.datatype not in {"date", "datetime"}:
             raise ValueError("Continuous date truncation requires a date or datetime field")
 
         def _is_aggregated_formula(formula_text: str, depth: int = 0) -> bool:
@@ -556,7 +560,7 @@ class FieldRegistry:
             ci_type = fi.field_type   # nominal / quantitative — preserve field's own type
         elif derivation in _TEMPORAL_DERIVATIONS:
             ci_type = "ordinal"
-        elif derivation in {"Day-Trunc", "Month-Trunc", "Quarter-Trunc", "Year-Trunc"}:
+        elif derivation in {"Day-Trunc", "Week-Trunc", "Month-Trunc", "Quarter-Trunc", "Year-Trunc"}:
             ci_type = "quantitative"
         else:
             ci_type = "quantitative"
