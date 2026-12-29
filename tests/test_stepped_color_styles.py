@@ -37,3 +37,24 @@ def test_invalid_steps_do_not_write_encoding(invalid):
             },
         )
     assert not e.root.findall("worksheets/worksheet/table/style/style-rule/encoding")
+
+
+@pytest.mark.parametrize("symmetric", [False, True])
+def test_explicit_symmetry_round_trips_and_is_optional(symmetric):
+    e = TWBEditor("")
+    e.add_calculated_field("Delta", "1.0")
+    e.add_worksheet("Plot")
+    e.configure_chart("Plot", mark_type="Square", color="SUM(Delta)")
+    path = "worksheets/worksheet/table/style/style-rule/encoding[@attr='color']"
+    style = {"field": "SUM(Delta)", "palette": "red_green_10_0", "center": 0}
+    e.configure_worksheet_style("Plot", color_style={**style, "symmetric": symmetric})
+    encoding, = e.root.findall(path)
+    assert encoding.get("symmetric") == str(symmetric).lower()
+    assert encoding.get("center") == "0"
+    for invalid in [0, 1, "false", None]:
+        with pytest.raises(ValueError, match="symmetric must be boolean"):
+            e.configure_worksheet_style("Plot", color_style={**style, "symmetric": invalid})
+        assert e.root.findall(path) == [encoding]
+    e.configure_worksheet_style("Plot", color_style=style)
+    updated, = e.root.findall(path)
+    assert "symmetric" not in updated.attrib

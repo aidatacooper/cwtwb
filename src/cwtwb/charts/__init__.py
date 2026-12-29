@@ -587,11 +587,12 @@ class ChartsMixin:
         if color_style:
             if not isinstance(color_style, dict) or not color_style.get("field") or not (color_style.get("palette") or color_style.get("colors")):
                 raise ValueError("color_style requires field and either palette or colors")
-            allowed = {"field", "palette", "colors", "center", "min", "max", "include_totals", "include-totals", "reverse", "num_steps", "num-steps"}
+            allowed = {"field", "palette", "colors", "center", "min", "max", "include_totals", "include-totals", "reverse", "symmetric", "num_steps", "num-steps"}
             if set(color_style) - allowed:
                 raise ValueError("Unsupported continuous color style setting")
-            if "reverse" in color_style and not isinstance(color_style["reverse"], bool):
-                raise ValueError("color_style reverse must be boolean")
+            for flag in ("reverse", "symmetric"):
+                if flag in color_style and not isinstance(color_style[flag], bool):
+                    raise ValueError(f"color_style {flag} must be boolean")
             if "num_steps" in color_style and "num-steps" in color_style:
                 raise ValueError("Use one num_steps spelling")
             steps = color_style.get("num_steps", color_style.get("num-steps"))
