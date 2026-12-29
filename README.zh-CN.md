@@ -229,6 +229,10 @@ generate_layout_yaml("output/layout.yaml", layout_tree, ascii_preview)
 
 ## 主分支新增能力
 
+现在可以[用参数控制坐标轴范围](docs/parameter-and-table-controls.md#set-the-visible-range-of-a-quantitative-axis)，
+也可以[设置打开时选中的标记、添加导出按钮](docs/workbook-controls.md#dashboard-starting-state-and-downloads)。
+地图动作支持收集选中的几何对象，发散色阶支持两侧独立缩放和自定义调色板。
+
 [工作簿控件与可运行示例](docs/workbook-controls.md) 涵盖动态参数、区间连接、地图视野联动、工作表扩展和手机布局。
 编辑器会校验参数引用，更新提示失败时保留原内容。使用这些功能需要安装包含本次变更的源码版本，已发布的 Alpha 版功能范围不同。
 

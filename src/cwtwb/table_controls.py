@@ -152,3 +152,72 @@ def set_total_position(editor, worksheet_name, rows, columns):
     if columns is not None:
         table.find("cols").set("onLeft", str(columns == "left").lower())
     return f"Positioned worksheet totals on {worksheet_name}"
+
+
+def set_dashboard_mark_selection(editor, dashboard_name, worksheet_name, x_fields, y_fields, columns, values):
+    """Set initial mark tuples on a dashboard viewpoint, using existing instances."""
+    window = editor._find_window(dashboard_name, window_class="dashboard")
+    viewpoint = next((node for node in window.findall("viewpoints/viewpoint")
+                      if node.get("name") == worksheet_name), None) if window is not None else None
+    if viewpoint is None:
+        raise ValueError("Worksheet is not a viewpoint on this dashboard")
+    sheet = editor._find_worksheet(worksheet_name)
+    table = sheet.find("table")
+    registry = copy.copy(editor.field_registry)
+    registry.allow_unknown_fields = False
+    available = {
+        f"[{dep.get('datasource')}].{ci.get('name')}"
+        for dep in table.findall("view/datasource-dependencies")
+        for ci in dep.findall("column-instance")
+    }
+
+    def fields(expressions, shelf=None):
+        if not isinstance(expressions, list):
+            raise ValueError("Selection fields must be lists")
+        refs = []
+        for field in expressions:
+            if not isinstance(field, str) or not field.strip():
+                raise ValueError("Selection fields must be nonempty expressions")
+            ci = registry.parse_expression(field)
+            ref = registry.resolve_full_reference(ci.instance_name)
+            if ref not in available or (shelf and ref not in (table.findtext(shelf) or "")):
+                raise ValueError(f"Field is not bound to this view or shelf: {field}")
+            if ref in refs:
+                raise ValueError(f"Duplicate field in selection: {field}")
+            refs.append(ref)
+        return refs
+
+    xs = fields(x_fields, "cols")
+    ys = fields(y_fields, "rows")
+    keys = fields(columns)
+    if not keys or not isinstance(values, list):
+        raise ValueError("Supply nonempty columns and a list of tuples")
+    collection = etree.Element("selection-collection")
+    tuples = etree.SubElement(collection, "tuple-selection")
+    seen = set()
+    for row in values:
+        if not isinstance(row, (list, tuple)) or len(row) != len(keys):
+            raise ValueError("Each selection row must match the column count")
+        if any(value is not None and type(value) not in (str, int, float, bool) for value in row):
+            raise ValueError("Selection values must be JSON scalars")
+        encoded = tuple(json.dumps(value, ensure_ascii=False, allow_nan=False) for value in row)
+        if encoded in seen:
+            raise ValueError("Duplicate selection row")
+        seen.add(encoded)
+        record = etree.SubElement(tuples, "tuple-reference")
+        desc = etree.SubElement(record, "tuple-descriptor")
+        pane = etree.SubElement(desc, "pane-descriptor")
+        for parent, name, refs in [(pane, "x-fields", xs), (pane, "y-fields", ys),
+                                   (desc, "columns", keys)]:
+            group = etree.SubElement(parent, name)
+            for ref in refs:
+                etree.SubElement(group, "field").text = ref
+        data = etree.SubElement(record, "tuple")
+        for value in encoded:
+            etree.SubElement(data, "value").text = value
+    old = viewpoint.find("selection-collection")
+    if old is not None:
+        viewpoint.remove(old)
+    if values:
+        viewpoint.append(collection)
+    return f"Saved {len(values)} initial marks on {worksheet_name}"

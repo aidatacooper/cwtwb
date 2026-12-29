@@ -77,9 +77,10 @@ class FlexNode:
         self.url = d.get("url")
         if self.type == "web":
             validate_web_url(self.url)
+        self.export_format = d.get("format")
         self.tooltip_text = d.get("tooltip_text")
         self.bitmap = None
-        if self.type == "bitmap" or (self.type == "navigation_button" and "data_base64" in d):
+        if self.type in ("bitmap", "download_button") or (self.type == "navigation_button" and "data_base64" in d):
             self.bitmap = decode_dashboard_image(d.get("data_base64"))
         self.text_content = d.get("text", "")
         self.font_size = d.get("font_size", "12")
@@ -307,6 +308,8 @@ def render_flex_node(
             zone.set(f"name{index}", worksheet)
     elif node.type in ("color", "size"):
         _render_color(node, zone, context)
+    elif node.type == "download_button":
+        _render_download_button(node, zone, context)
     elif node.type == "navigation_button":
         _render_navigation_button(node, zone, context)
     elif node.type == "empty":
@@ -444,9 +447,9 @@ def _render_container(
     for child in node.children:
         target_parent = zone
         if (node.direction == "floating" or node.type == "floating") and (
-            child.type == "navigation_button" or (child.type == "container" and child.absolute)
+            child.type in ("navigation_button", "download_button") or (child.type == "container" and child.absolute)
         ):
-            # Independently positioned floating containers and navigation objects
+            # Independently positioned floating containers and button objects
             # are dashboard peers; layout-basic nesting clips native control bodies.
             ancestor = zone.getparent()
             while ancestor is not None and ancestor.tag != "zones":
@@ -502,6 +505,40 @@ def _render_empty(node: FlexNode, zone: etree._Element) -> None:
     zone.set("type-v2", "empty")
 
 
+def _render_button_image(node: FlexNode, button: etree._Element, editor: Any) -> None:
+    """Register a content-addressed icon and link the button to the packaged image."""
+    key, raw = node.bitmap
+    if not hasattr(editor, "_dashboard_images"):
+        editor._dashboard_images = {}
+    editor._dashboard_images[key] = raw
+    visual_state = etree.SubElement(button, "button-visual-state")
+    etree.SubElement(visual_state, "image-path").text = key
+    if node.tooltip_text:
+        etree.SubElement(visual_state, "tooltip-text").text = node.tooltip_text
+
+
+def _render_download_button(
+    node: FlexNode,
+    zone: etree._Element,
+    context: dict[str, Any],
+) -> None:
+    """Export the containing dashboard using Tableau's native download action."""
+    editor = context.get("editor")
+    dashboard = next(zone.iterancestors("dashboard"), None)
+    identifier = dashboard.find("simple-id") if dashboard is not None else None
+    if editor is None or identifier is None or not identifier.get("uuid"):
+        raise ValueError("download_button requires a dashboard document id and editor")
+    for feature in ("BasicButtonObject", "DashboardExportButton"):
+        editor._ensure_manifest_entry(feature)
+    zone.set("type-v2", "dashboard-object")
+    button = etree.SubElement(zone, "button", {"action": "", "button-click-action-metadata": node.export_format})
+    etree.SubElement(button, "export-button-action").text = (
+        f'tabdoc:abstract-dashboard-button-export-wrapper dashboard-button-export-type="{node.export_format}" '
+        f'dashboarddoc-id="{identifier.get("uuid")}"'
+    )
+    _render_button_image(node, button, editor)
+
+
 def _render_navigation_button(
     node: FlexNode,
     zone: etree._Element,
@@ -543,14 +580,7 @@ def _render_navigation_button(
         f'tabdoc:goto-sheet window-id="{simple_id.get("uuid")}"',
     )
     if node.bitmap is not None:
-        key, raw = node.bitmap
-        if not hasattr(editor, "_dashboard_images"):
-            editor._dashboard_images = {}
-        editor._dashboard_images[key] = raw
-        visual_state = etree.SubElement(button, "button-visual-state")
-        etree.SubElement(visual_state, "image-path").text = key
-        if node.tooltip_text:
-            etree.SubElement(visual_state, "tooltip-text").text = node.tooltip_text
+        _render_button_image(node, button, editor)
         return
     button.set("button-type", "text")
     visual_state = etree.SubElement(button, "button-visual-state")

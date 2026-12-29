@@ -285,6 +285,10 @@ is not yet in the packaged catalog. Existing workbooks can be reviewed with
 
 ## New on the main branch
 
+Use a [parameter to zoom an axis](docs/parameter-and-table-controls.md#set-the-visible-range-of-a-quantitative-axis)
+or [save selected marks and add export buttons](docs/workbook-controls.md#dashboard-starting-state-and-downloads).
+Spatial actions can collect selected shapes, and diverging color scales can use independent bounds.
+
 [Workbook controls and runnable examples](docs/workbook-controls.md) cover dynamic
 parameters, interval joins, map viewport actions, worksheet extensions and
 phone-specific layouts. The editor now validates parameter references and

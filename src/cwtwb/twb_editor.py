@@ -4294,6 +4294,16 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
 
         return set_manual_sort(self, worksheet_name, field, members, direction)
 
+    def set_dashboard_mark_selection(
+        self, dashboard_name: str, worksheet_name: str, *,
+        x_fields: list[str], y_fields: list[str], columns: list[str], values: list[list],
+    ) -> str:
+        """Save initial marks on one dashboard sheet. Empty values clear them."""
+        from .table_controls import set_dashboard_mark_selection
+        return set_dashboard_mark_selection(
+            self, dashboard_name, worksheet_name, x_fields, y_fields, columns, values
+        )
+
     def set_total_position(
         self, worksheet_name: str, *, rows: str | None = None, columns: str | None = None
     ) -> str:

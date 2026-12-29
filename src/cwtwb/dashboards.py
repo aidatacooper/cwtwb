@@ -58,6 +58,7 @@ import copy
 import json
 import logging
 import math
+import re
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
@@ -65,7 +66,7 @@ from urllib.parse import quote
 from lxml import etree
 import yaml
 
-from .config import _generate_uuid
+from .config import SPATIAL_PARAMETER_PREFIX, _generate_uuid
 from .layout import generate_dashboard_zones
 
 logger = logging.getLogger(__name__)
@@ -94,6 +95,7 @@ VALID_LAYOUT_NODE_TYPES = {
     "color",
     "size",
     "navigation_button",
+    "download_button",
     "empty",
     "web",
     "bitmap",
@@ -254,9 +256,32 @@ def _normalize_dashboard_layout_node(node: dict[str, Any], path: str) -> dict[st
     else:
         normalized["type"] = node_type
 
+    if node_type == "download_button":
+        if normalized.get("format") not in ("image", "pdf", "powerpoint"):
+            raise ValueError("download_button format must be image, pdf or powerpoint")
+        if ("image_path" in normalized) == ("data_base64" in normalized):
+            raise ValueError("download_button requires exactly one of image_path or data_base64")
+        if "image_path" in normalized:
+            # Snapshot the icon before replacing an existing dashboard. Only
+            # the image content, never the local path, is stored in the package.
+            import base64
+
+            image = normalized.pop("image_path")
+            if not isinstance(image, (str, Path)) or Path(image).suffix.lower() != ".png" or not Path(image).is_file():
+                raise ValueError("download_button requires an existing PNG image_path")
+            raw = Path(image).read_bytes()
+            if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise ValueError("download_button image_path must contain a PNG")
+            normalized["data_base64"] = base64.b64encode(raw).decode("ascii")
+        if "tooltip" in normalized:
+            if "tooltip_text" in normalized:
+                raise ValueError("download_button accepts either tooltip or tooltip_text")
+            normalized["tooltip_text"] = normalized.pop("tooltip")
+        if "tooltip_text" in normalized and not isinstance(normalized["tooltip_text"], str):
+            raise ValueError("download_button tooltip must be a string")
     if node_type == "navigation_button" and "tooltip_text" in normalized and not isinstance(normalized["tooltip_text"], str):
         raise ValueError("Navigation tooltip_text requires a string")
-    if node_type == "bitmap" or (node_type == "navigation_button" and "data_base64" in normalized):
+    if node_type in ("bitmap", "download_button") or (node_type == "navigation_button" and "data_base64" in normalized):
         from .layout import decode_dashboard_image
         decode_dashboard_image(normalized.get("data_base64"))
     if node_type == "web":
@@ -510,7 +535,7 @@ _ACTION_LABELS = {
     "parameter": "Parameter",
 }
 _SUPPORTED_ACTION_TYPES = tuple(_ACTION_LABELS)
-_PARAMETER_ACTION_AGGREGATIONS = ("attr", "min", "max", "sum")
+_PARAMETER_ACTION_AGGREGATIONS = ("attr", "min", "max", "sum", "collect")
 _PARAMETER_ACTION_CLEAR_BEHAVIORS = {
     "keep-current": "do-nothing",
     "set-value": "assign-fixed-value",
@@ -542,6 +567,8 @@ def add_dashboard_action(
 ) -> str:
     """Add an action; target_web_zone names a web layout node on this dashboard.
 
+    A spatial parameter action accepts aggregation="collect" with a
+    COLLECT(Field) spatial instance bound on the source worksheet.
     A filter can require one selected mark with single_select=True.
     action_scope chooses a dashboard, worksheet, or datasource source.
     Omit target_web_zone to retain Tableau's default URL destination.
@@ -651,6 +678,15 @@ def add_dashboard_action(
         clear_value=clear_value,
     )
 
+    spatial_reference = None
+    if normalized_type == "parameter" and aggregation == "collect":
+        if editor._parameters[target_parameter].get("datatype") != "spatial":
+            raise ValueError("collect requires a spatial target parameter")
+        if clear_value.strip() and not clear_value.startswith("g:"):
+            raise ValueError("collect requires a serialized geography clear value")
+        spatial_reference = _collect_source_reference(editor, resolved_source, source_field)
+        _ensure_collect_parameter_dependency(editor, resolved_source, target_parameter)
+
     actions_el = _ensure_actions_container(editor)
     action_index = (
         len(actions_el.findall("action"))
@@ -720,6 +756,7 @@ def add_dashboard_action(
             aggregation=aggregation,
             clear_behavior=clear_behavior,
             clear_value=clear_value,
+            spatial_reference=spatial_reference,
         )
         return f"Added parameter action '{action_caption}' to '{dashboard_name}'"
 
@@ -917,6 +954,51 @@ def _parameter_action_source_reference(editor, source_field: str) -> str:
     return editor.field_registry.resolve_full_reference(instance)
 
 
+def _ensure_collect_parameter_dependency(editor, source_sheet: str, parameter: str) -> None:
+    """Declare the action target even if the source has no parameter formula."""
+    view = editor._find_worksheet(source_sheet).find("table/view")
+    sources = view.find("datasources")
+    params = editor.root.find("datasources/datasource[@name='Parameters']")
+    if sources is None or params is None:
+        raise ValueError("collect requires a source view and a Parameters datasource")
+    name = editor._parameters[parameter]["internal_name"]
+    target = next((column for column in editor._parameter_dependency_columns(params)
+                   if column.get("name") == name and column.get("datatype") == "spatial"), None)
+    if target is None:
+        raise ValueError("collect target is missing its spatial parameter definition")
+    if sources.find("datasource[@name='Parameters']") is None:
+        etree.SubElement(sources, "datasource", name="Parameters")
+    group = view.find("datasource-dependencies[@datasource='Parameters']")
+    if group is None:
+        group = etree.Element("datasource-dependencies", datasource="Parameters")
+        maps = view.find("mapsources")
+        (maps if maps is not None else sources).addnext(group)
+    if not any(column.get("name") == name for column in group):
+        group.append(target)
+
+
+def _collect_source_reference(editor, source_sheet: str, expression: str) -> str:
+    """Resolve a spatial action from its source sheet, even with a different active datasource."""
+    match = re.fullmatch(r"COLLECT\s*\((.+)\)", expression.strip(), re.IGNORECASE)
+    if not match:
+        raise ValueError("collect requires a COLLECT(Field) spatial source")
+    name = match.group(1).strip()
+    if name.startswith("[") and name.endswith("]"):
+        name = name[1:-1]
+    sheet = editor._find_worksheet(source_sheet)
+    matches = []
+    for group in sheet.findall("table/view/datasource-dependencies"):
+        for column in group.findall('column[@datatype="spatial"]'):
+            if name not in (column.get("caption"), column.get("name", "").strip("[]")):
+                continue
+            for instance in group.findall('column-instance[@derivation="Collect"]'):
+                if instance.get("column") == column.get("name"):
+                    matches.append(f"[{group.get('datasource')}].{instance.get('name')}")
+    if len(matches) != 1:
+        raise ValueError("collect requires one bound spatial COLLECT instance on the source worksheet")
+    return matches[0]
+
+
 def _validate_action_targets(
     editor,
     *,
@@ -951,7 +1033,8 @@ def _validate_action_targets(
     if action_type == "parameter":
         if not source_field.strip():
             raise ValueError("action_type 'parameter' requires a non-empty source_field.")
-        _parameter_action_source_reference(editor, source_field)
+        if aggregation != "collect":
+            _parameter_action_source_reference(editor, source_field)
         if target_parameter not in editor._parameters:
             raise ValueError(
                 f"Parameter '{target_parameter}' not found. "
@@ -983,18 +1066,23 @@ def _configure_parameter_action(
     aggregation: str,
     clear_behavior: str,
     clear_value: str,
+    spatial_reference: str | None = None,
 ) -> None:
     """Populate Tableau's native edit-parameter-action payload."""
 
     agg_el = etree.SubElement(action_el, "agg-type")
-    agg_el.set("type", aggregation)
+    if spatial_reference is None:
+        agg_el.set("type", aggregation)
+    else:
+        agg_el.set("_.fcp.SpatialParameters.false...type", "sum")
+        agg_el.set(SPATIAL_PARAMETER_PREFIX + "type", "collect")
 
     if clear_behavior == "set-value" or clear_value.strip():
         clear_el = etree.SubElement(action_el, "clear-option")
         clear_el.set("type", _PARAMETER_ACTION_CLEAR_BEHAVIORS[clear_behavior])
         clear_el.set("value", clear_value)
 
-    source_reference = _parameter_action_source_reference(editor, source_field)
+    source_reference = spatial_reference or _parameter_action_source_reference(editor, source_field)
     parameter_reference = (
         f"[Parameters].{editor._parameters[target_parameter]['internal_name']}"
     )
@@ -1312,7 +1400,9 @@ class DashboardsMixin:
         """Use sizing_mode=range with min_width and min_height, or automatic for unbounded sizing.
 
         A navigation_button node can use data_base64 for a packaged PNG/JPEG
-        with optional tooltip_text and target_dashboard. Save as .twbx.
+        with optional tooltip_text and target_dashboard. A download_button
+        exports this dashboard as image, pdf or powerpoint. Supply a PNG
+        image_path or data_base64 and an optional tooltip. Save as .twbx.
         """
         worksheet_names = worksheet_names or []
 
@@ -1380,6 +1470,9 @@ class DashboardsMixin:
         size_el.set("sizing-mode", sizing)
 
         zones = etree.SubElement(db, "zones")
+        # Native export buttons refer to the owning dashboard's document
+        # identifier, which is distinct from its navigation window identifier.
+        etree.SubElement(db, "simple-id", uuid=_generate_uuid())
 
         worksheet_options = {}
         visibility_bindings = []
@@ -1398,8 +1491,6 @@ class DashboardsMixin:
             )
             self._add_dashboard_deps(db, layout_dict)
 
-        db_simple_id = etree.SubElement(db, "simple-id")
-        db_simple_id.set("uuid", _generate_uuid())
         add_zone_visibility_graph(self, db, visibility_bindings)
 
         self._add_window(

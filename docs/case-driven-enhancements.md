@@ -1115,3 +1115,10 @@ editor.configure_worksheet_style(
     },
 )
 ```
+
+Custom colors default to an ordered sequential palette. To distinguish
+values above and below a midpoint, pass a list of hex colors together
+with `palette_type="ordered-diverging"` inside `color_style`. For example,
+`{"field": "SUM(Delta)", "colors": ["#cc4444", "#ffffff", "#112233"],
+"palette_type": "ordered-diverging", "center": 0}` uses a white midpoint.
+The option applies only to custom colors.

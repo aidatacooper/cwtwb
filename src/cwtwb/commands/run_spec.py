@@ -242,6 +242,8 @@ def _apply_dashboards(editor, spec: dict[str, Any]) -> list[str]:
         )
         for action in _as_list(item.get("actions")):
             messages.append(editor.add_dashboard_action(dashboard_name=item["name"], **action))
+        for selection in _as_list(item.get("mark_selections")):
+            messages.append(editor.set_dashboard_mark_selection(item["name"], **selection))
         for viewport in _as_list(item.get("map_viewports")):
             messages.append(editor.bind_map_viewport_parameter(item["name"], **viewport))
         for extension in _as_list(item.get("extensions")):

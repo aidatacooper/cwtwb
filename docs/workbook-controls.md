@@ -59,3 +59,45 @@ Configure the dashboard before binding its viewport. If the dashboard is removed
 ## Declarative builds
 
 In a run-spec, put `image_role` on field properties, `null_shape` in a shape palette, and animation options inside the worksheet's `style`. Worksheets also accept `title_runs` and `viz_extension` (manifest, bindings and optional settings). On a dashboard, use `map_viewports` with a list of objects containing `worksheet_name` and `parameter_name`, and pass phone overrides in `automatic_phone_layout`. The same validation runs as for the Python methods.
+
+## Dashboard starting state and downloads
+
+After building a dashboard, select marks by their actual shelf fields and
+the ordered values of bound columns. The saved selection belongs to one
+dashboard viewpoint. Repeating the call replaces it. Use an empty list for
+`values` to clear it. Use the same datasource that configured the sheet.
+
+```python
+e.add_worksheet("Sales")
+e.configure_chart("Sales", columns=["Category"], rows=["SUM(Sales)"])
+e.add_dashboard("Overview", worksheet_names=["Sales"])
+e.set_dashboard_mark_selection(
+    "Overview", "Sales", x_fields=["Category"], y_fields=[],
+    columns=["Category"], values=[["Furniture"], ["Technology"]],
+)
+```
+
+The workbook MCP tool has the same name. In a build specification, use
+`mark_selections` on a dashboard and supply `worksheet_name` and the four lists
+above. Use JSON scalar values and one item per column. Selection values must
+match the data. The builder checks field bindings but does not query Tableau.
+
+For a native download button, place this child in a dashboard layout.
+
+```python
+button = {
+    "type": "download_button", "format": "pdf", "fixed_size": 55,
+    "image_path": "icons/pdf.png", "tooltip": "Download PDF",
+}
+```
+
+Formats are `image`, `pdf` and `powerpoint`. Supply a PNG as `image_path` or
+inline `data_base64`. The icon travels with the TWBX. Export permissions and
+the resulting download depend on the Tableau deployment.
+
+For a spatial parameter action, pass `aggregation="collect"`,
+`source_field="COLLECT(Geometry)"` and a spatial `target_parameter` to
+`add_dashboard_action`. Bind the geometry on the source worksheet first.
+The writer declares the target dependency even on a sheet that uses no
+formula referencing the parameter. A clear value, if supplied, must be a
+serialized geography.
