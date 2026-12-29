@@ -473,8 +473,9 @@ def add_reference_line(
     pane_index: int = 0,
     boxplot: bool = False,
     constant: float | None = None,
+    boxplot_whiskers: str | None = None,
 ) -> str:
-    """Add a field or constant reference line (use same axis and value fields for constant) or box plot."""
+    """Add a line, axis constant, or box plot with standard or minmax boxplot_whiskers."""
 
     result = get_editor().add_reference_line(
         worksheet_name,
@@ -489,6 +490,7 @@ def add_reference_line(
         pane_index=pane_index,
         **({"boxplot": boxplot} if boxplot else {}),
         **({"constant": constant} if constant is not None else {}),
+        **({"boxplot_whiskers": boxplot_whiskers} if boxplot_whiskers is not None else {}),
     )
     return result + _skill_hint("configure_chart")
 
@@ -706,6 +708,8 @@ def configure_chart(
 
     Native map layers (map_layer_mode="native") accept a per-layer datasource
     name or unique caption. Layer fields resolve independently within that source.
+    Set geometry_as_detail=true on a native layer to keep its spatial field on
+    Detail alongside a separate mark identifier.
 
     For chart type selection and encoding best practices, read: read_resource('cwtwb://skills/chart_builder')
     """
@@ -1833,11 +1837,15 @@ def configure_density_palette(worksheet_name: str, palette: str, pane_index: int
 
 
 @server.tool()
-def configure_custom_tooltip(worksheet_name: str, runs: list[dict], pane_index: int = 0,
-                             show_buttons: bool | None = None) -> str:
-    """Set rich text or embedded sheets and optionally control command buttons."""
+def configure_custom_tooltip(worksheet_name: str, runs: list[dict], pane_index: int | None = None,
+                             show_buttons: bool | None = None, layer_name: str | None = None) -> str:
+    """Set text or embedded sheets on a pane (default 0) or a named native map layer."""
     opts = {} if show_buttons is None else {"show_buttons": show_buttons}
-    return get_editor().configure_custom_tooltip(worksheet_name, runs, pane_index=pane_index, **opts)
+    if layer_name is not None:
+        opts["layer_name"] = layer_name
+    if pane_index is not None or layer_name is None:
+        opts["pane_index"] = 0 if pane_index is None else pane_index
+    return get_editor().configure_custom_tooltip(worksheet_name, runs, **opts)
 
 
 @server.tool()

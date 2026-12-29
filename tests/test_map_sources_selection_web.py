@@ -267,3 +267,87 @@ def test_independent_generated_geometry_and_floating_web_zone():
     ]})
     zone = editor.root.find(".//zone[@type-v2='web']")
     assert [zone.get(key) for key in ("x", "y", "w", "h")] == ["1000", "2000", "30000", "40000"]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_named_map_tooltip_chooses_layer_source_after_reordering(reverse, monkeypatch):
+    from cwtwb.mcp import tools_workbook as tools
+
+    editor = make_map()
+    add_source(editor, "source.a", "Locations A")
+    add_source(editor, "source.b", "Locations B")
+    layers = [
+        {"name": "Other", "datasource": "source.b", "geometry": "Point", "detail": "ID"},
+        {"name": "Sites", "datasource": "Locations A", "geometry": "Point",
+         "detail": "ID", "tooltip": ["Name"], "geometry_as_detail": True},
+    ]
+    if reverse:
+        layers.reverse()
+    editor.configure_chart("Map", "Map", geographic_field="Point",
+                           map_layers=layers, map_layer_mode="native")
+    source, registry = editor._datasource, editor.field_registry
+    monkeypatch.setattr(tools, "get_editor", lambda: editor)
+    tools.configure_custom_tooltip("Map", [{"field": "Name"}, {"field": "SUM(Amount)"}],
+                                   layer_name="Sites", show_buttons=False)
+    assert editor._datasource is source and editor.field_registry is registry
+    assert len(editor.root.findall(".//customized-tooltip")) == 1
+    pane = editor.root.find(".//pane[@generated-title='Sites']")
+    tooltip = pane.find("customized-tooltip")
+    assert tooltip.get("show-buttons") == "false"
+    assert tooltip.xpath("formatted-text/run/text()") == [
+        "<[source.a].[attr:Name:nk]>", "<[source.a].[sum:Amount:qk]>",
+    ]
+    assert pane.find("encodings/geometry").get("column") == "[source.a].[clct:Point:nk]"
+    lod = pane.xpath("encodings/lod/@column")
+    assert len(lod) == 2 and lod[0].endswith("[clct:Point:nk]") and ":ID:" in lod[1]
+    assert get_capability("feature", "map-layer-tooltip").canonical == "configure_custom_tooltip"
+
+
+@pytest.mark.parametrize("option,fields", [
+    ({}, ["Point"]),
+    ({"detail": "ID"}, ["ID"]),
+    ({"detail": "ID", "geometry_as_detail": True}, ["Point", "ID"]),
+    ({"detail": "ID", "geometry_as_detail": False}, ["ID"]),
+    ({"detail": ["Point", "ID"], "map_fields": ["ID"], "geometry_as_detail": True}, ["Point", "ID"]),
+])
+def test_spatial_detail_is_opt_in_with_a_business_id(option, fields):
+    editor = make_map()
+    add_source(editor, "sites", "Sites")
+    layer = {"name": "Sites", "datasource": "sites", "geometry": "Point", **option}
+    editor.configure_chart("Map", "Map", geographic_field="Point",
+                           map_layer_mode="native", map_layers=[layer])
+    pane = editor.root.find(".//pane[@generated-title='Sites']")
+    assert pane.find("encodings/geometry").get("column") == "[sites].[clct:Point:nk]"
+    assert [c.split(":")[1] for c in pane.xpath("encodings/lod/@column")] == fields
+
+
+@pytest.mark.parametrize("layer,mode", [
+    ({"geometry": "Point", "geometry_as_detail": "true"}, "native"),
+    ({"geometry_as_detail": True}, "native"),
+    ({"geometry": "Geometry (generated)", "geometry_as_detail": True}, "native"),
+    ({"geometry": "Point", "geometry_as_detail": True}, "overlay"),
+])
+def test_invalid_spatial_detail_is_rejected_before_mutation(layer, mode):
+    editor = make_map()
+    old = etree.tostring(editor.root)
+    with pytest.raises(ValueError, match="geometry_as_detail"):
+        editor.configure_chart("Map", "Map", geographic_field="Point",
+                               map_layer_mode=mode, map_layers=[layer])
+    assert etree.tostring(editor.root) == old
+
+
+@pytest.mark.parametrize("options", [
+    {"layer_name": ""},
+    {"layer_name": "Unknown"},
+    {"layer_name": "Duplicate"},
+    {"layer_name": "Sites", "pane_index": 0},
+])
+def test_unknown_or_ambiguous_layer_names_fail_closed(options):
+    editor = make_map()
+    layers = [{"name": n, "geometry": "Point"} for n in ["Sites", "Duplicate", "Duplicate"]]
+    editor.configure_chart("Map", "Map", geographic_field="Point",
+                           map_layer_mode="native", map_layers=layers)
+    old = etree.tostring(editor.root)
+    with pytest.raises(ValueError):
+        editor.configure_custom_tooltip("Map", [{"text": "Tooltip"}], **options)
+    assert etree.tostring(editor.root) == old

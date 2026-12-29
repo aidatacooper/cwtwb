@@ -95,6 +95,8 @@ class ChartsMixin:
         With ``map_layer_mode="native"``, each ``map_layers`` entry may specify
         ``datasource`` by existing source name or unique caption. Its fields
         resolve independently; omitted datasource uses the active source.
+        Set ``geometry_as_detail=True`` on a native layer to keep its spatial
+        field on Detail alongside a separate mark identifier.
         """
 
         return dispatch_configure_chart(
