@@ -475,6 +475,21 @@ screenshot_workbook(workbook_id="...", view_name="Sheet 1")
 - [英文 Guide](https://github.com/aidatacooper/cwtwb/blob/main/docs/guide.md)
 - [Changelog](https://github.com/aidatacooper/cwtwb/blob/main/CHANGELOG.md)
 
+### 原生地图图层的形状编码
+
+在同一张地图上，可用不同符号区分类别。内置符号可以与本地 PNG 混用。
+下面的例子假定工作表 `Places` 已创建，并有国家和分类两个维度。
+
+```python
+editor.set_shape_palette("Category", {
+    "A": ":filled/asterisk", "B": ":filled/times", "C": ":filled/circle",
+})
+editor.configure_chart(
+    "Places", "Map", geographic_field="Country/Region", map_layer_mode="native",
+    map_layers=[{"mark_type": "Shape", "detail": "Country/Region", "shape": "Category"}],
+)
+```
+
 ## License
 
 AGPL-3.0

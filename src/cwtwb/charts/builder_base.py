@@ -2094,7 +2094,7 @@ class MapChartBuilder(BaseChartBuilder):
             exprs.append(self.map_partition)
 
         for layer in self.map_layers:
-            for key in ("geometry", "color", "size", "label", "detail", "wedge_size"):
+            for key in ("geometry", "color", "size", "shape", "label", "detail", "wedge_size"):
                 val = layer.get(key)
                 if isinstance(val, list):
                     exprs.extend(v for v in val if v not in exprs)
@@ -2231,6 +2231,7 @@ class MapChartBuilder(BaseChartBuilder):
                 ("color", "color"),
                 ("size", "size"),
                 ("label", "text"),
+                ("shape", "shape"),
                 ("wedge_size", "wedge-size"),
                 ("geometry", "geometry"),
             ):

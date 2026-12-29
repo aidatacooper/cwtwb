@@ -542,6 +542,22 @@ For backward compatibility, `uvx --from cwtwb cwtwb-mcp`, `python -m cwtwb.serve
 
 See [the online guide](https://github.com/aidatacooper/cwtwb/blob/main/docs/guide.md).
 
+### Native map symbols
+
+A native map layer can encode a categorical field directly on Shape. Built-in
+symbols and local PNGs can share the same palette. This example assumes a map
+worksheet named `Places` with country and category dimensions.
+
+```python
+editor.set_shape_palette("Category", {
+    "A": ":filled/asterisk", "B": ":filled/times", "C": ":filled/circle",
+})
+editor.configure_chart(
+    "Places", "Map", geographic_field="Country/Region", map_layer_mode="native",
+    map_layers=[{"mark_type": "Shape", "detail": "Country/Region", "shape": "Category"}],
+)
+```
+
 ## Documentation
 
 - [Guide](https://github.com/aidatacooper/cwtwb/blob/main/docs/guide.md)

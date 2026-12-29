@@ -13,7 +13,7 @@ from lxml import etree
 def set_shape_palette(
     editor, field: str, shapes: dict[str, str], palette: str = "Custom"
 ) -> str:
-    """Embed PNG files and map categorical values to their native shape names."""
+    """Map categories or measures to built-in symbols and embedded PNG files."""
     if (
         not isinstance(palette, str)
         or not palette.strip()
@@ -46,9 +46,27 @@ def set_shape_palette(
                 raise ValueError("Duplicate measure in shape palette")
             members[measure.instance_name] = measure
             bucket = json.dumps(registry.resolve_full_reference(measure.instance_name))
-            if filename in {":filled/circle", ":filled/square", ":filled/diamond", "plus"}:
-                mappings.append((bucket, filename))
-                continue
+        elif info.datatype == "string":
+            bucket = json.dumps(value, ensure_ascii=False)
+        elif info.datatype == "boolean":
+            if value.lower() not in {"true", "false"}:
+                raise ValueError("Boolean shape categories must be true or false")
+            bucket = value.lower()
+        elif info.datatype in {"integer", "real"}:
+            number = float(value)
+            if not math.isfinite(number) or (
+                info.datatype == "integer" and not number.is_integer()
+            ):
+                raise ValueError("Numeric shape categories must be finite")
+            bucket = str(int(number)) if info.datatype == "integer" else str(number)
+        else:
+            raise ValueError("Unsupported shape category datatype")
+        if filename in {
+            ":filled/circle", ":filled/square", ":filled/diamond",
+            ":filled/asterisk", ":filled/times", "plus",
+        }:
+            mappings.append((bucket, filename))
+            continue
         path = Path(filename)
         data = path.read_bytes()
         if (
@@ -65,24 +83,6 @@ def set_shape_palette(
         if name in assets and assets[name] != data:
             raise ValueError("Distinct PNG assets must have distinct file names")
         assets[name] = data
-        if measure_mode:
-            mappings.append((bucket, name))
-            continue
-        if info.datatype == "string":
-            bucket = json.dumps(value, ensure_ascii=False)
-        elif info.datatype == "boolean":
-            if value.lower() not in {"true", "false"}:
-                raise ValueError("Boolean shape categories must be true or false")
-            bucket = value.lower()
-        elif info.datatype in {"integer", "real"}:
-            number = float(value)
-            if not math.isfinite(number) or (
-                info.datatype == "integer" and not number.is_integer()
-            ):
-                raise ValueError("Numeric shape categories must be finite")
-            bucket = str(int(number)) if info.datatype == "integer" else str(number)
-        else:
-            raise ValueError("Unsupported shape category datatype")
         mappings.append((bucket, name))
     field_name = "[:Measure Names]" if measure_mode else registry.parse_expression(field).instance_name
     datasource = editor._datasource

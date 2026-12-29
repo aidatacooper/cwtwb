@@ -90,3 +90,19 @@ def test_rejects_same_name_different_images(tmp_path):
     with pytest.raises(ValueError, match="already uses"):
         set_shape_palette(e, "Category", {"A": second})
     assert etree.tostring(e.root) == before
+
+
+def test_dimension_palette_mixes_native_symbols_and_png(tmp_path):
+    editor = TWBEditor("")
+    icons = {
+        "A": ":filled/asterisk",
+        "B": ":filled/times",
+        "C": icon(tmp_path / "c.png", 100),
+    }
+    set_shape_palette(editor, "Category", icons)
+    mapping = editor._datasource.xpath("style/style-rule/encoding[@attr='shape']/map")
+    assert [m.findtext("bucket") for m in mapping] == ['"A"', '"B"', '"C"']
+    assert [m.get("to") for m in mapping] == [
+        ":filled/asterisk", ":filled/times", "Custom/c.png"
+    ]
+    assert editor.root.xpath("external/shapes/shape/@name") == ["Custom/c.png"]
