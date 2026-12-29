@@ -2764,11 +2764,29 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         boxplot: bool = False,
         constant: int | float | None = None,
         boxplot_whiskers: str | None = None,
+        date_constant: str | None = None,
+        shared: bool = False,
     ) -> str:
         """Add a field line, axis constant or box plot.
 
+        Use date_constant="YYYY-MM-DD" on a continuous date shelf. Set shared
+        to draw a constant across every numbered layer of a worksheet.
+
         Passing boxplot_whiskers="standard" or "minmax" also enables the box plot.
         """
+        if not isinstance(shared, bool):
+            raise TypeError("shared must be a boolean")
+        if shared and (pane_index != 0 or (constant is None and date_constant is None)):
+            raise ValueError("A shared constant cannot target a single pane")
+        if date_constant is not None:
+            if not isinstance(date_constant, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", date_constant):
+                raise ValueError("date_constant must be an ISO date (YYYY-MM-DD)")
+            date.fromisoformat(date_constant)
+            if (constant is not None or boxplot or boxplot_whiskers is not None
+                    or value_field != axis_field or formula not in ("average", "constant")):
+                raise ValueError("A date constant requires its own axis and no numeric constant or box plot")
+            formula = "constant"
+            probability = None
         if not isinstance(boxplot, bool):
             raise ValueError("boxplot must be a boolean")  # noqa: TRY004 - preserve existing validation errors
         if boxplot_whiskers is not None:
@@ -2841,9 +2859,41 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                             instance.append(copy.deepcopy(table_calc))
             return ci
 
-        axis_ci = ensure_instance(axis_field)
-        value_ci = ensure_instance(value_field)
         panes = worksheet.findall("table/panes/pane")
+        if shared and not any(p.get("id") for p in panes):
+            raise ValueError("A shared reference line requires numbered layers")
+        if date_constant is not None or shared:
+            # Look up the existing shelf before making any changes to the view.
+            shelf_refs = {worksheet.findtext(f"table/{shelf}") or "" for shelf in ("rows", "cols")}
+            expr = self.field_registry.default_view_expression(axis_field)
+            ci = self.field_registry.parse_expression(expr)
+            ref = self.field_registry.resolve_full_reference(ci.instance_name)
+            if not any(ref in shelf for shelf in shelf_refs) or ci.ci_type != "quantitative":
+                raise ValueError("A constant requires a continuous axis on a shelf")
+            if date_constant is not None:
+                field = self.field_registry._find_field(ci.column_local_name.strip("[]"))
+                if field.datatype not in {"date", "datetime"}:
+                    raise ValueError("date_constant requires a date axis")
+        if date_constant is not None or shared:
+            # Both fields refer to the same shelf. Reuse it without adding a dependency.
+            axis_ci = value_ci = ci
+        else:
+            axis_ci = ensure_instance(axis_field)
+            value_ci = ensure_instance(value_field)
+        if shared:
+            container = worksheet.find("table/panes")
+            if panes[0].get("id") is not None:
+                common = etree.Element("pane")
+                etree.SubElement(etree.SubElement(common, "view"), "breakdown", value="auto")
+                etree.SubElement(common, "mark", {"class": "Automatic"})
+                container.insert(0, common)
+                panes.insert(0, common)
+            elif panes[0].get("y-axis-name") or panes[0].get("x-axis-name"):
+                raise ValueError("Cannot reuse an axis-specific pane for a shared constant")
+        elif (len(panes) > 1 and panes[0].get("id") is None and panes[1].get("id")
+              and panes[0].find("reference-line") is not None):
+            # Keep the mark layers at their original indices for subsequent lines.
+            panes = panes[1:]
         if pane_index >= len(panes):
             raise ValueError(
                 f"Worksheet '{worksheet_name}' has {len(panes)} pane(s); "
@@ -2889,7 +2939,7 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
             value_reference in (worksheet.findtext(f"table/{shelf}") or "")
             for shelf in ("rows", "cols")
         )
-        if constant is None and not on_shelf and not any(
+        if constant is None and date_constant is None and not on_shelf and not any(
             lod.get("column") == value_reference
             for lod in encodings.findall("lod")
         ):
@@ -2897,7 +2947,11 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
             lod.set("column", value_reference)
 
         reference_line_count = len(pane.findall("reference-line"))
-        reference_id = f"refline{reference_line_count}"
+        number = reference_line_count
+        used = {line.get("id") for line in worksheet.findall("table/panes/pane/reference-line")}
+        while f"refline{number}" in used:
+            number += 1
+        reference_id = f"refline{number}"
         reference_line = etree.Element("reference-line")
         reference_line.set(
             "axis-column",
@@ -2924,6 +2978,8 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         reference_line.set("value-column", value_reference)
         if constant is not None:
             reference_line.set("value", str(constant))
+        elif date_constant is not None:
+            reference_line.set("value", f"#{date_constant} 00:00:00#")
         # Tableau uses z-order to retain all lines attached to one pane.  Each
         # subsequent reference line must sit above the preceding one.
         reference_line.set("z-order", str(reference_line_count + 1))

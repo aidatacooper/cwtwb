@@ -522,7 +522,7 @@ CAPABILITY_SPECS: tuple[CapabilitySpec, ...] = (
         level="advanced",
         canonical="Reference Line",
         aliases=("reference line",),
-        rationale="Field-backed and numeric constant lines are supported by add_reference_line.",
+        rationale="add_reference_line supports fields, numbers, ISO date constants and shared lines across layers.",
         notes="Supports explicit axis/value fields, scope, formula, label, tooltip, and pane selection.",
     ),
     CapabilitySpec(

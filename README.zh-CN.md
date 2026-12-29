@@ -229,6 +229,8 @@ generate_layout_yaml("output/layout.yaml", layout_tree, ascii_preview)
 
 ## 主分支新增能力
 
+一行代码即可让多个图层[共用日期参考线](docs/workbook-controls.md#shared-date-lines)，例如给累计销售额和移动平均线标出每年年初。
+
 现在可以[用参数控制坐标轴范围](docs/parameter-and-table-controls.md#set-the-visible-range-of-a-quantitative-axis)，
 也可以[设置打开时选中的标记、添加导出按钮](docs/workbook-controls.md#dashboard-starting-state-and-downloads)。
 地图动作支持收集选中的几何对象，发散色阶支持两侧独立缩放和自定义调色板。
