@@ -1004,10 +1004,15 @@ def set_excel_connection(
     filepath: str,
     sheet_name: str = "",
     fields: list[dict] | None = None,
+    union_sheets: list[str] | None = None,
 ) -> str:
-    """Configure the workbook datasource to use a local Excel connection."""
+    """Connect one Excel sheet, or union_sheets with matching ordered headers."""
 
     editor = get_editor()
+    if union_sheets is not None:
+        return editor.set_excel_connection(
+            filepath, sheet_name, fields, union_sheets=union_sheets
+        )
     return editor.set_excel_connection(
         filepath=filepath,
         sheet_name=sheet_name,

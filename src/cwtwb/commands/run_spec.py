@@ -27,6 +27,11 @@ def _apply_connection(editor, connection: dict[str, Any] | None) -> list[str]:
         return []
     kind = connection.get("type")
     if kind == "excel":
+        if "union_sheets" in connection:
+            return [editor.set_excel_connection(
+                connection["path"], sheet_name=connection.get("sheet", ""),
+                fields=connection.get("fields"), union_sheets=connection["union_sheets"],
+            )]
         return [editor.set_excel_connection(connection["path"], sheet_name=connection.get("sheet", ""), fields=connection.get("fields"))]
     if kind == "csv":
         return [editor.set_csv_connection(connection["path"], delimiter=connection.get("delimiter", ""), charset=connection.get("charset", "utf-8-sig"), fields=connection.get("fields"))]
