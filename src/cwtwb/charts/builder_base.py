@@ -1848,6 +1848,7 @@ class MapChartBuilder(BaseChartBuilder):
     datasource      : str   – existing source name or unique caption (native mode)
     mark_type       : str   – e.g. "Automatic", "Multipolygon"
     geometry        : str   – spatial field expression for geometry encoding
+    path : str – order marks within a native Line or Polygon layer
     geometry_as_detail : bool – include geometry alongside explicit Detail (native mode)
     color           : str   – field expression for color encoding
     size            : str   – field expression for size encoding
@@ -1900,6 +1901,11 @@ class MapChartBuilder(BaseChartBuilder):
                     raise ValueError("Per-layer datasource requires map_layer_mode='native'")
                 if not isinstance(layer["datasource"], str) or not layer["datasource"].strip():
                     raise ValueError("Map layer datasource must be a nonempty name or caption")
+            if "path" in layer:
+                if map_layer_mode != "native" or layer.get("mark_type") not in ("Line", "Polygon"):
+                    raise ValueError("Map layer path requires a native Line or Polygon layer")
+                if not isinstance(layer["path"], str) or not layer["path"].strip():
+                    raise ValueError("Map layer path requires a nonempty field expression")
             if "geometry_as_detail" in layer:
                 if map_layer_mode != "native" or not isinstance(layer["geometry_as_detail"], bool):
                     raise ValueError("geometry_as_detail requires native mode and a boolean value")
@@ -2103,7 +2109,7 @@ class MapChartBuilder(BaseChartBuilder):
             exprs.append(self.map_partition)
 
         for layer in self.map_layers:
-            for key in ("geometry", "color", "size", "shape", "label", "detail", "wedge_size"):
+            for key in ("geometry", "color", "size", "shape", "label", "detail", "wedge_size", "path"):
                 val = layer.get(key)
                 if isinstance(val, list):
                     exprs.extend(v for v in val if v not in exprs)
@@ -2242,6 +2248,7 @@ class MapChartBuilder(BaseChartBuilder):
                 ("label", "text"),
                 ("shape", "shape"),
                 ("wedge_size", "wedge-size"),
+                ("path", "path"),
                 ("geometry", "geometry"),
             ):
                 expression = spec.get(key)

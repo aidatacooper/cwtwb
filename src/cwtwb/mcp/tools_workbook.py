@@ -745,6 +745,7 @@ def configure_chart(
 
     Native map layers (map_layer_mode="native") accept a per-layer datasource
     name or unique caption. Layer fields resolve independently within that source.
+    Use path on a native Line or Polygon layer to define its mark order.
     Set geometry_as_detail=true on a native layer to keep its spatial field on
     Detail alongside a separate mark identifier.
 
