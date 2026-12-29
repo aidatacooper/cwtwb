@@ -507,8 +507,10 @@ def add_reference_line(
     boxplot: bool = False,
     constant: float | None = None,
     boxplot_whiskers: str | None = None,
+    date_constant: str | None = None,
+    shared: bool = False,
 ) -> str:
-    """Add a line, axis constant, or box plot with standard or minmax boxplot_whiskers."""
+    """Add a reference line, box plot, numeric or YYYY-MM-DD constant. Use shared across layers."""
 
     result = get_editor().add_reference_line(
         worksheet_name,
@@ -524,6 +526,8 @@ def add_reference_line(
         **({"boxplot": boxplot} if boxplot else {}),
         **({"constant": constant} if constant is not None else {}),
         **({"boxplot_whiskers": boxplot_whiskers} if boxplot_whiskers is not None else {}),
+        **({"date_constant": date_constant} if date_constant is not None else {}),
+        **({"shared": shared} if shared else {}),
     )
     return result + _skill_hint("configure_chart")
 

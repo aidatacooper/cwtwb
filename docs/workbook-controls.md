@@ -114,3 +114,35 @@ With `map_layer_mode="native"`, a Line or Polygon layer can bind an ordering
 field in addition to geometry. For a route, use
 `{"mark_type": "Line", "geometry": "Location", "detail": "Route", "path": "Stop number"}`.
 Declare the stop number as an ordinal field. Other layers keep their own encodings.
+
+## Shared date lines
+
+When a chart has several layers on one continuous date axis, add each
+year boundary once. This Python example uses the bundled sample fields.
+
+```python
+from cwtwb import TWBEditor
+
+e = TWBEditor("")
+month = "MONTHTRUNC(Order Date)"
+e.add_worksheet("Trend")
+e.configure_layered_chart(
+    "Trend", columns=[month], rows=["SUM(Sales)", "SUM(Profit)"],
+    panes=[{"axis": "SUM(Sales)", "mark_type": "Area"},
+           {"axis": "SUM(Profit)", "mark_type": "Line"}],
+    fold_axes=False,
+)
+e.add_reference_line(
+    "Trend", axis_field=month, value_field=month,
+    date_constant="2024-01-01", shared=True, label_type="custom", label="2024",
+)
+e.save("trend.twb")
+```
+
+Finish configuring the mark layers before adding shared lines. Tableau
+stores the shared references in a leading pane without a mark layer ID.
+The date uses the existing continuous shelf, so adding a boundary preserves
+the level of detail. For one layer leave out `shared` and set `pane_index`.
+The MCP tool `add_reference_line` accepts the same parameters. Provide
+a calendar date in YYYY-MM-DD format or a numeric `constant` on its own
+axis. Only constants can be shared.
