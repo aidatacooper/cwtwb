@@ -298,3 +298,25 @@ def test_buffer_layer_with_explicit_detail_is_unchanged():
     lods = pane.findall("encodings/lod")
     assert len(lods) == 1
     assert lods[0].get("column") != pane.find("encodings/geometry").get("column")
+
+
+def test_native_shape_field_has_its_own_dependency_and_pane():
+    editor = make()
+    editor.configure_chart(
+        "Map",
+        "Map",
+        geographic_field="Country/Region",
+        map_layer_mode="native",
+        map_layers=[
+            {"mark_type": "Circle", "detail": "All Areas"},
+            {"mark_type": "Shape", "detail": "Chosen Area", "shape": "Category"},
+        ],
+    )
+    table = editor.root.find(".//worksheet/table")
+    shape, = table.findall("panes/pane/encodings/shape")
+    assert shape.getparent().getparent().find("mark").get("class") == "Shape"
+    instance, = table.xpath(
+        "view/datasource-dependencies/column-instance[@column='[Category (Orders)]']"
+    )
+    assert shape.get("column").endswith("." + instance.get("name"))
+    assert not table.xpath("panes/pane/encodings/lod[contains(@column, 'Category')]")
