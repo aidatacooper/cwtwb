@@ -34,7 +34,7 @@ TOOL INVENTORY
   add_dashboard      — create a dashboard from a list of worksheet names
   add_dashboard_action — wire filter/highlight interactions between sheets
   set_excel_connection / set_csv_connection — replace the datasource connection with a local tabular file
-  set_mysql_connection / set_tableauserver_connection / set_hyper_connection
+  set_mysql_connection / set_tableauserver_connection / set_hyper_connection / set_hyper_join_connection
                      — replace the datasource connection in the workbook
   save_workbook      — serialize and write the current editor to a .twb/.twbx file
 """
@@ -328,6 +328,12 @@ def set_field_geographic_role(field: str, geographic_role: str) -> str:
 
 
 @server.tool()
+def set_field_image_role(field: str, image_role: str) -> str:
+    """Set Image Role to 'url' on a string dimension, or pass an empty string to clear it."""
+    return get_editor().set_field_image_role(field, image_role)
+
+
+@server.tool()
 def set_field_aggregate_role_from(field: str, source_field: str) -> str:
     """Derive a custom geographic role for a field from another field."""
     return get_editor().set_field_aggregate_role_from(field, source_field)
@@ -375,15 +381,37 @@ def set_computed_sort(worksheet_name: str, field: str, using: str, direction: st
 
 
 @server.tool()
-def set_shape_palette(field: str, shapes: dict[str, str], palette: str = "Custom") -> str:
+def set_shape_palette(field: str, shapes: dict[str, str], palette: str = "Custom", *, null_shape: str | None = None) -> str:
     """Map categories to PNG assets. Measure Names accepts measure expressions and PNG paths or native shapes."""
-    return get_editor().set_shape_palette(field, shapes, palette=palette)
+    options = {} if null_shape is None else {"null_shape": null_shape}
+    return get_editor().set_shape_palette(field, shapes, palette=palette, **options)
 
 
 @server.tool()
-def initialize_dashboard_filter_action(dashboard_name: str, action_name: str, members: dict[str, list]) -> str:
-    """Initialize an existing native filter action's targets with overridable members."""
-    return get_editor().initialize_dashboard_filter_action(dashboard_name, action_name, members)
+def initialize_dashboard_filter_action(
+    dashboard_name: str, action_name: str, members: dict[str, list] | None = None,
+    mode: str = "members",
+) -> str:
+    """Initialize filter targets. Use mode all, empty or members (null selects NULL)."""
+    return get_editor().initialize_dashboard_filter_action(
+        dashboard_name, action_name, members, mode=mode
+    )
+
+
+@server.tool()
+def set_manual_sort(
+    worksheet_name: str, field: str, members: list, direction: str = "ASC"
+) -> str:
+    """Use a typed member order for a discrete field on a configured sheet."""
+    return get_editor().set_manual_sort(worksheet_name, field, members, direction)
+
+
+@server.tool()
+def set_total_position(
+    worksheet_name: str, rows: str | None = None, columns: str | None = None
+) -> str:
+    """Position totals at top or bottom and left or right independently."""
+    return get_editor().set_total_position(worksheet_name, rows=rows, columns=columns)
 
 
 @server.tool()
@@ -466,8 +494,9 @@ def add_reference_line(
     pane_index: int = 0,
     boxplot: bool = False,
     constant: float | None = None,
+    boxplot_whiskers: str | None = None,
 ) -> str:
-    """Add a field or constant reference line (use same axis and value fields for constant) or box plot."""
+    """Add a line, axis constant, or box plot with standard or minmax boxplot_whiskers."""
 
     result = get_editor().add_reference_line(
         worksheet_name,
@@ -482,6 +511,7 @@ def add_reference_line(
         pane_index=pane_index,
         **({"boxplot": boxplot} if boxplot else {}),
         **({"constant": constant} if constant is not None else {}),
+        **({"boxplot_whiskers": boxplot_whiskers} if boxplot_whiskers is not None else {}),
     )
     return result + _skill_hint("configure_chart")
 
@@ -542,8 +572,10 @@ def add_parameter(
     alias: str = "",
     allowed_aliases: dict[str, str] | None = None,
     period_type: str | None = None,
+    source_field: str | None = None,
+    default_value_field: str | None = None,
 ) -> str:
-    """Add a parameter. Use period_type for calendar increments in a date range."""
+    """Use source_field and default_value_field to refresh a parameter on open, or period_type for fixed calendars."""
 
     editor = get_editor()
     return editor.add_parameter(
@@ -559,6 +591,8 @@ def add_parameter(
         internal_name=internal_name or None,
         alias=alias or None,
         allowed_aliases=allowed_aliases,
+        **({"source_field": source_field} if source_field is not None else {}),
+        **({"default_value_field": default_value_field} if default_value_field is not None else {}),
         **({"period_type": period_type} if period_type is not None else {}),
     )
 
@@ -625,6 +659,12 @@ def set_worksheet_caption(
 
 
 @server.tool()
+def set_worksheet_rich_title(worksheet_name: str, runs: list[dict]) -> str:
+    """Use formatted text runs or field runs for aggregates already on this worksheet."""
+    return get_editor().set_worksheet_rich_title(worksheet_name, runs)
+
+
+@server.tool()
 def set_worksheet_title(worksheet_name: str, title: str) -> str:
     """Set or clear the visible plain-text worksheet title."""
 
@@ -649,6 +689,12 @@ def configure_map_selection(
         worksheet_name, tool=tool, show_toolbar=show_toolbar,
         lock_navigation=lock_navigation,
     )
+
+
+@server.tool()
+def bind_map_viewport_parameter(dashboard_name: str, worksheet_name: str, parameter_name: str) -> str:
+    """Write a dashboard map's changing viewport to an existing spatial parameter."""
+    return get_editor().bind_map_viewport_parameter(dashboard_name, worksheet_name, parameter_name)
 
 
 @server.tool()
@@ -687,6 +733,8 @@ def configure_chart(
 
     Native map layers (map_layer_mode="native") accept a per-layer datasource
     name or unique caption. Layer fields resolve independently within that source.
+    Set geometry_as_detail=true on a native layer to keep its spatial field on
+    Detail alongside a separate mark identifier.
 
     For chart type selection and encoding best practices, read: read_resource('cwtwb://skills/chart_builder')
     """
@@ -881,8 +929,10 @@ def configure_worksheet_style(
     size_style: dict | None = None,
     gridline_style: dict | None = None,
     hide_sort_controls: bool | None = None,
+    animation_enabled: bool | None = None,
+    animation_duration: float | None = None,
 ) -> str:
-    """Apply worksheet-level styling: background color, axis/grid/border visibility.
+    """Apply worksheet styling including animation state and duration in seconds.
 
     map_style accepts map_style, washout, layers and declare_vector_style.
     Set declare_vector_style to false to preserve the workbook's existing
@@ -925,6 +975,8 @@ def configure_worksheet_style(
         size_style=size_style,
         gridline_style=gridline_style,
         hide_sort_controls=hide_sort_controls,
+        animation_enabled=animation_enabled,
+        animation_duration=animation_duration,
     )
     return result + _skill_hint("configure_worksheet_style")
 
@@ -1039,6 +1091,29 @@ def set_csv_connection(
 
 
 @server.tool()
+def set_hyper_join_connection(
+    filepath: str,
+    left: str,
+    right: str,
+    conditions: list[dict],
+    join_type: str = "inner",
+    left_alias: str | None = None,
+    right_alias: str | None = None,
+    field_overrides: dict[str, dict[str, str]] | None = None,
+) -> str:
+    """Physically join two Extract tables in one Hyper file (inner or left).
+
+    Supply conditions as {left, op, right} field comparisons, ANDed together.
+    Operators: =, <>, >, >=, <, <=. For date fields left_if_null or
+    right_if_null may be "today". Use distinct aliases for self-joins.
+    """
+    return get_editor().set_hyper_join_connection(
+        filepath, left, right, conditions, join_type=join_type,
+        left_alias=left_alias, right_alias=right_alias, field_overrides=field_overrides,
+    )
+
+
+@server.tool()
 def set_hyper_connection(
     filepath: str,
     table_name: str = "Extract",
@@ -1046,7 +1121,7 @@ def set_hyper_connection(
     relationships: list[dict] | None = None,
     field_overrides: dict[str, dict[str, str]] | None = None,
 ) -> str:
-    """Configure Hyper data, with optional physical-field captions and roles."""
+    """Configure Hyper with optional field overrides and equality-only logical relationships."""
 
     editor = get_editor()
     return editor.set_hyper_connection(
@@ -1098,6 +1173,14 @@ def add_dashboard(
         worksheet_names=worksheet_names,
     )
     return result + _skill_hint("add_dashboard")
+
+
+@server.tool()
+def add_worksheet_extension(
+    worksheet_name: str, manifest: dict, bindings: dict[str, list[str]], settings: dict | None = None,
+) -> str:
+    """Bind custom Viz Extension slots to fields already configured on a worksheet."""
+    return get_editor().add_worksheet_extension(worksheet_name, manifest, bindings, settings)
 
 
 @server.tool()
@@ -1738,9 +1821,15 @@ def enable_automatic_phone_layout(
     dashboard_name: str,
     worksheet_height: int = 280,
     worksheet_heights: dict[str, int | None] | None = None,
+    *, text_replacements: dict[str, str] | None = None,
+    titled_worksheets: list[str] | None = None,
 ) -> str:
-    """Stack dashboard sheets on Phone with optional height overrides, null to omit."""
+    """Set phone-only text replacements, worksheet titles and heights. A null height omits the sheet."""
     options = {} if worksheet_heights is None else {"worksheet_heights": worksheet_heights}
+    if text_replacements is not None:
+        options["text_replacements"] = text_replacements
+    if titled_worksheets is not None:
+        options["titled_worksheets"] = titled_worksheets
     return get_editor().enable_automatic_phone_layout(dashboard_name, worksheet_height, **options)
 
 
@@ -1773,11 +1862,15 @@ def configure_density_palette(worksheet_name: str, palette: str, pane_index: int
 
 
 @server.tool()
-def configure_custom_tooltip(worksheet_name: str, runs: list[dict], pane_index: int = 0,
-                             show_buttons: bool | None = None) -> str:
-    """Set rich text or embedded sheets and optionally control command buttons."""
+def configure_custom_tooltip(worksheet_name: str, runs: list[dict], pane_index: int | None = None,
+                             show_buttons: bool | None = None, layer_name: str | None = None) -> str:
+    """Set text or embedded sheets on a pane (default 0) or a named native map layer."""
     opts = {} if show_buttons is None else {"show_buttons": show_buttons}
-    return get_editor().configure_custom_tooltip(worksheet_name, runs, pane_index=pane_index, **opts)
+    if layer_name is not None:
+        opts["layer_name"] = layer_name
+    if pane_index is not None or layer_name is None:
+        opts["pane_index"] = 0 if pane_index is None else pane_index
+    return get_editor().configure_custom_tooltip(worksheet_name, runs, **opts)
 
 
 @server.tool()

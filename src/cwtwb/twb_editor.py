@@ -27,7 +27,7 @@ from typing import Any, Optional
 from lxml import etree
 
 from .field_registry import ColumnInstance, FieldRegistry, is_expression
-from .config import _generate_uuid
+from .config import SPATIAL_PARAMETER_COLUMN, SPATIAL_PARAMETER_PREFIX, _generate_uuid
 from .calculated_field_audit import (
     CalculatedFieldIssue,
     CalculatedFieldRepairResult,
@@ -112,6 +112,8 @@ class ParametersMixin:
         alias: Optional[str] = None,
         allowed_aliases: Optional[dict[str, str]] = None,
         period_type: Optional[str] = None,
+        source_field: str | None = None,
+        default_value_field: str | None = None,
     ) -> str:
         """Add a parameter to the workbook.
 
@@ -121,9 +123,11 @@ class ParametersMixin:
 
         Args:
             name: Display name for the parameter, e.g. "Target Profit".
-            datatype: Data type: real/integer/string/date/boolean.
-            default_value: Default/current value.
-            domain_type: "range" or "list".
+            datatype: Data type: real/integer/string/date/boolean/spatial.
+            default_value: Default/current value. Use WKT for spatial values.
+            domain_type: "any", "range" or "list". Spatial parameters require "any".
+            source_field: Refresh a list or range from this field on workbook open.
+            default_value_field: Same-typed single-value field for the opening value.
             min_value: Minimum value (range mode).
             max_value: Maximum value (range mode).
             granularity: Step size (range mode).
@@ -139,6 +143,28 @@ class ParametersMixin:
         Returns:
             Confirmation message.
         """
+        if datatype == "spatial":
+            if domain_type not in {"any", "all"} or any((min_value, max_value, granularity, allowed_values, allowed_aliases)):
+                raise ValueError("Spatial parameters require an unrestricted 'any' domain")
+            if not isinstance(default_value, str) or not re.fullmatch(
+                r"(?:POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON|GEOMETRYCOLLECTION)"
+                r"\s*(?:\s+EMPTY|\(.+\))", default_value.strip(), re.IGNORECASE | re.DOTALL,
+            ):
+                raise ValueError("Spatial parameter default_value must be WKT, such as POINT EMPTY")
+            default_value = default_value.strip()
+
+        bindings = {}
+        if source_field is not None or default_value_field is not None:
+            from .table_controls import parameter_bindings
+
+            if source_field is not None and (
+                allowed_values is not None or allowed_aliases is not None
+                or min_value or max_value or granularity or period_type is not None
+            ):
+                raise ValueError("Do not mix source_field with static members, aliases or bounds")
+            bindings = parameter_bindings(
+                self, datatype, domain_type, source_field, default_value_field
+            )
         if period_type is not None:
             from .time_series import PERIOD_TYPES
 
@@ -181,11 +207,14 @@ class ParametersMixin:
 
         # Use provided internal name or auto-generate
         if internal_name is None:
-            param_counter = len(params_ds.findall("column")) + 1
+            existing_names = {col.get("name") for col in params_ds.iterchildren("column", SPATIAL_PARAMETER_COLUMN)}
+            param_counter = len(existing_names) + 1
+            while f"[Parameter {param_counter}]" in existing_names:
+                param_counter += 1
             internal_name = f"[Parameter {param_counter}]"
 
         # Create column element
-        col = etree.Element("column")
+        col = etree.Element(SPATIAL_PARAMETER_COLUMN if datatype == "spatial" else "column")
         if alias:
             col.set("alias", alias)
         col.set("caption", name)
@@ -204,7 +233,7 @@ class ParametersMixin:
             )
         col.set("param-domain-type", domain_type)
         col.set("role", "measure")
-        col.set("type", "nominal" if datatype in ("string", "boolean") else "quantitative")
+        col.set("type", "nominal" if datatype in ("string", "boolean", "spatial") else "quantitative")
         if datatype == "boolean":
             col.set("datatype-customized", "true")
         # For string parameters, value must be quoted: '"Shipping"'
@@ -218,10 +247,10 @@ class ParametersMixin:
         calc.set("class", "tableau")
         if datatype == "string" and not default_value.startswith('"'):
             calc.set("formula", f'"{default_value}"')
-        else:
+        elif datatype != "spatial":
             calc.set("formula", default_value)
 
-        if domain_type == "range":
+        if domain_type == "range" and source_field is None:
             range_el = etree.SubElement(col, "range")
             if period_type is not None:
                 self._ensure_manifest_entry("ISO8601DefaultCalendarPref")
@@ -252,7 +281,16 @@ class ParametersMixin:
                 else:
                     member.set("value", v)
 
+        if bindings:
+            col.attrib.update(bindings)
+            self._ensure_manifest_entry(
+                "RefreshableParameterRanges"
+                if source_field is not None and domain_type == "range"
+                else "ParameterDefaultValues"
+            )
         params_ds.append(col)
+        if datatype == "spatial":
+            self._ensure_manifest_entry(SPATIAL_PARAMETER_PREFIX + "SpatialParameters")
 
         # Track the parameter for later reference (filter zones, paramctrl zones)
         if not hasattr(self, "_parameters"):
@@ -274,13 +312,6 @@ class ParametersMixin:
         if not self._parameters:
             return
 
-        datasources = view.find("datasources")
-        if datasources is not None and not any(
-            datasource.get("name") == "Parameters"
-            for datasource in datasources.findall("datasource")
-        ):
-            etree.SubElement(datasources, "datasource", {"name": "Parameters"})
-
         # Check if already exists
         for existing in view.findall("datasource-dependencies"):
             if existing.get("datasource") == "Parameters":
@@ -295,14 +326,28 @@ class ParametersMixin:
         if params_ds is None:
             return
 
+        formulas = view.xpath("datasource-dependencies/column/calculation/@formula")
+        columns = [
+            column for column in self._parameter_dependency_columns(params_ds)
+            if column.tag != SPATIAL_PARAMETER_COLUMN
+            or any(f"[Parameters].{column.get('name')}" in formula for formula in formulas)
+        ]
+        if not columns:
+            return
+
+        datasources = view.find("datasources")
+        if datasources is not None and not any(
+            datasource.get("name") == "Parameters"
+            for datasource in datasources.findall("datasource")
+        ):
+            etree.SubElement(datasources, "datasource", {"name": "Parameters"})
+
         # Create deps element
         param_deps = etree.Element("datasource-dependencies")
         param_deps.set("datasource", "Parameters")
 
         # Copy column definitions from Parameters datasource
-        for col in params_ds.findall("column"):
-            col_copy = copy.deepcopy(col)
-            param_deps.append(col_copy)
+        param_deps.extend(columns)
 
         # Insert after mapsources but before main datasource-dependencies
         # Schema: datasources → mapsources → datasource-dependencies
@@ -819,6 +864,9 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
             elif local_type in _MEASURE_TYPES:
                 role = "measure"
                 field_type = "quantitative"
+            elif local_type == "spatial":
+                role = "measure"
+                field_type = "nominal"
             else:
                 role = "dimension"
                 field_type = "nominal"
@@ -904,6 +952,14 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         self.field_registry = FieldRegistry(ds_name)
         self._init_fields()
 
+    @staticmethod
+    def _parameter_dependency_columns(params_ds):
+        for column in params_ds.iterchildren("column", SPATIAL_PARAMETER_COLUMN):
+            dependency = copy.deepcopy(column)
+            if column.tag == SPATIAL_PARAMETER_COLUMN:
+                dependency.attrib.pop("value", None)
+            yield dependency
+
     def _init_parameters(self) -> None:
         """Restore tracked parameters from the Parameters datasource."""
 
@@ -917,7 +973,7 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         if params_ds is None:
             return
 
-        for col in params_ds.findall("column"):
+        for col in params_ds.iterchildren("column", SPATIAL_PARAMETER_COLUMN):
             caption = col.get("caption")
             internal_name = col.get("name")
             if not caption or not internal_name:
@@ -1502,6 +1558,9 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
 
     def clear_worksheets(self) -> None:
         """Clear all worksheets and dashboards from the template."""
+        from .map_viewport import remove_map_viewport_bindings
+
+        remove_map_viewport_bindings(self.root)
         worksheets = self.root.find("worksheets")
         if worksheets is not None:
             for ws in list(worksheets):
@@ -2183,6 +2242,60 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                 node.attrib.pop("semantic-role", None)
         return f"Set geographic role for '{field}'"
 
+    def set_field_image_role(self, field: str, image_role: str) -> str:
+        """Assign ``url`` or clear with ``""`` on a string dimension in the active datasource.
+
+        Updates the datasource and existing dependency columns. Tableau reads
+        the URL values when displaying the workbook.
+        """
+        if not isinstance(field, str) or not field.strip():
+            raise ValueError("field must be a nonempty field name")
+        if not isinstance(image_role, str) or image_role not in ("url", ""):
+            raise ValueError("image_role must be 'url' or empty")
+        info = self.field_registry._find_field(field, allow_unknown=False)
+        datasource = self._datasource
+        columns = datasource.xpath("./column[@name=$name]", name=info.local_name)
+        if not columns and not datasource.xpath(
+            ".//metadata-record[@class='column'][local-name=$name]", name=info.local_name,
+        ):
+            raise ValueError("Image role requires a datasource field")
+        if info.datatype != "string" or info.role != "dimension":
+            raise ValueError("Image role requires a string dimension")
+
+        dependencies = self.root.xpath(
+            ".//datasource-dependencies[@datasource=$source]/column[@name=$name]",
+            source=datasource.get("name"), name=info.local_name,
+        )
+        nodes = columns + dependencies
+        if image_role:
+            if any(
+                node.get("semantic-role") not in (None, "", "[URL]")
+                or node.get("aggregate-role-from")
+                for node in nodes
+            ):
+                raise ValueError("Clear the existing semantic or derived geographic role first")
+            if not columns:
+                column = etree.Element(
+                    "column", name=info.local_name, datatype=info.datatype,
+                    role=info.role, type=info.field_type,
+                )
+                anchors = datasource.xpath(
+                    "(column | column-instance | group | layout | style | semantic-values | "
+                    "date-options | object-graph)[1]"
+                )
+                if anchors:
+                    anchors[0].addprevious(column)
+                else:
+                    datasource.append(column)
+                nodes.append(column)
+            for node in nodes:
+                node.set("semantic-role", "[URL]")
+        else:
+            for node in nodes:
+                if node.get("semantic-role") == "[URL]":
+                    node.attrib.pop("semantic-role")
+        return f"Set image role for '{field}'" if image_role else f"Cleared image role for '{field}'"
+
     def set_field_aggregate_role_from(self, field: str, source_field: str) -> str:
         """Derive a custom geographic role for ``field`` from ``source_field``.
 
@@ -2205,7 +2318,7 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
             source_column = self._datasource.find(
                 f"column[@name='{source_info.local_name}']"
             )
-            if source_column is None or not source_column.get("semantic-role"):
+            if source_column is None or source_column.get("semantic-role") in (None, "", "[URL]"):
                 raise ValueError(
                     f"Source field '{source_field}' must have a geographic role"
                 )
@@ -2224,15 +2337,21 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                 node.attrib.pop("aggregate-role-from", None)
         return f"Set aggregate role for '{field}' from '{source_field or 'none'}'"
 
-    def set_shape_palette(self, field: str, shapes: dict[str, str], palette: str = "Custom") -> str:
+    def set_shape_palette(self, field: str, shapes: dict[str, str], palette: str = "Custom", *, null_shape: str | None = None) -> str:
         """Map category members to PNGs or Measure Names expressions to PNGs and native symbols."""
         from .shape_assets import set_shape_palette
-        return set_shape_palette(self, field, shapes, palette=palette)
+        return set_shape_palette(self, field, shapes, palette=palette, null_shape=null_shape)
 
-    def initialize_dashboard_filter_action(self, dashboard_name: str, action_name: str, members: dict[str, list]) -> str:
-        """Initialize a native filter action's target membership without a fixed filter."""
+    def initialize_dashboard_filter_action(
+        self, dashboard_name: str, action_name: str, members: dict[str, list] | None = None,
+        *, mode: str = "members",
+    ) -> str:
+        """Initialize action filters with explicit members, all members or an empty selection."""
         from .action_filter_initialization import initialize_dashboard_filter_action
-        return initialize_dashboard_filter_action(self, dashboard_name, action_name, members)
+
+        return initialize_dashboard_filter_action(
+            self, dashboard_name, action_name, members, mode=mode
+        )
 
     def set_field_fiscal_year_start(self, field: str, month: int) -> str:
         """Set a date field's native fiscal year starting month (1 through 12)."""
@@ -2644,8 +2763,18 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         pane_index: int = 0,
         boxplot: bool = False,
         constant: int | float | None = None,
+        boxplot_whiskers: str | None = None,
     ) -> str:
-        """Add a field-based line, a numeric constant on the axis, or a native box plot."""
+        """Add a field line, axis constant or box plot.
+
+        Passing boxplot_whiskers="standard" or "minmax" also enables the box plot.
+        """
+        if not isinstance(boxplot, bool):
+            raise ValueError("boxplot must be a boolean")  # noqa: TRY004 - preserve existing validation errors
+        if boxplot_whiskers is not None:
+            if boxplot_whiskers not in ("standard", "minmax"):
+                raise ValueError("boxplot_whiskers must be 'standard' or 'minmax'")
+            boxplot = True
         if constant is not None:
             import math
             if type(constant) not in (int, float) or not math.isfinite(constant):
@@ -2654,9 +2783,6 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                 raise ValueError("A constant reference line must use its own axis and no aggregation or boxplot")
             formula = "constant"
             probability = None
-        if not isinstance(boxplot, bool):
-            raise ValueError("boxplot must be a boolean")
-
         supported_scopes = {"per-pane", "per-cell", "per-table"}
         if scope not in supported_scopes:
             raise ValueError(
@@ -2734,7 +2860,7 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                 (
                     child
                     for child in pane
-                    if child.tag in {"reference-line", "customized-tooltip", "style"}
+                    if child.tag in {"reference-line", "customized-tooltip", "customized-label", "style"}
                 ),
                 None,
             )
@@ -2750,14 +2876,20 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                 (
                     child
                     for child in pane
-                    if child.tag in {"reference-line", "customized-tooltip", "style"}
+                    if child.tag in {"reference-line", "customized-tooltip", "customized-label", "style"}
                 ),
                 None,
             )
             if first_later_element is not None and pane.index(encodings) > pane.index(first_later_element):
                 pane.remove(encodings)
                 first_later_element.addprevious(encodings)
-        if constant is None and not any(
+        # A box plot on the shelf measure already has its distribution values.
+        # Preserve the original mark grain, for example one dot per player.
+        on_shelf = boxplot and any(
+            value_reference in (worksheet.findtext(f"table/{shelf}") or "")
+            for shelf in ("rows", "cols")
+        )
+        if constant is None and not on_shelf and not any(
             lod.get("column") == value_reference
             for lod in encodings.findall("lod")
         ):
@@ -2774,7 +2906,7 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         reference_line.set("enable-instant-analytics", "true")
         if boxplot:
             reference_line.set("boxplot-mark-exclusion", "false")
-            reference_line.set("boxplot-whisker-type", "standard")
+            reference_line.set("boxplot-whisker-type", boxplot_whiskers or "standard")
             reference_line.set("symmetric", "false")
             label_type = "automatic"
         formula_aliases = {"maximum": "max", "minimum": "min"}
@@ -2800,7 +2932,7 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
             (
                 child
                 for child in pane
-                if child.tag in {"customized-tooltip", "style"}
+                if child.tag in {"customized-tooltip", "customized-label", "style"}
             ),
             None,
         )
@@ -2946,7 +3078,8 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         worksheet_name: str,
         runs: list[dict],
         *,
-        pane_index: int = 0,
+        pane_index: int | None = None,
+        layer_name: str | None = None,
         show_buttons: Optional[bool] = None,
     ) -> str:
         """Author a formatted tooltip with optional toolbar buttons.
@@ -2954,17 +3087,18 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         Each run accepts ``text``, ``field`` or a ``sheet`` specification plus Tableau rich-text
         attributes such as ``bold``, ``fontcolor``, ``fontname`` and
         ``fontsize``.  A literal newline is serialized using Tableau's
-        paragraph separator.
+        paragraph separator. Choose a pane by index (default 0) or a native map
+        layer by unique name. Named layers use their own data source.
         """
 
         if show_buttons is not None and not isinstance(show_buttons, bool):
             raise ValueError("show_buttons must be a boolean or omitted")
-        if not runs:
+        if not isinstance(runs, list) or not runs:
             raise ValueError("runs must contain at least one tooltip run")
-        if pane_index < 0:
-            raise ValueError("pane_index must be zero or greater")
         for spec in runs:
-            field = spec.get("field") if isinstance(spec, dict) else None
+            if not isinstance(spec, dict):
+                raise ValueError("Each tooltip run must be a dictionary")  # noqa: TRY004 - consistent run validation
+            field = spec.get("field")
             if isinstance(field, str) and re.fullmatch(
                 r"EXACTDATE\(.+\)", field.strip(), flags=re.IGNORECASE
             ):
@@ -2973,28 +3107,45 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                     "use the bare or bracketed date field"
                 )
 
+        from .blending import _registry
+        from .charts.tooltip_bindings import subtotal_reference, tooltip_target
+
         worksheet = self._find_worksheet(worksheet_name)
-        view = worksheet.find("table/view")
-        if view is None:
+        source_view = worksheet.find("table/view")
+        if source_view is None:
             raise ValueError(f"Worksheet '{worksheet_name}' has no configured view.")
-        ds_name = self._datasource.get("name", "")
-        dependencies = view.find(f"datasource-dependencies[@datasource='{ds_name}']")
+        pane, datasource = tooltip_target(self, worksheet, pane_index, layer_name)
+        ds_name = datasource.get("name", "")
+        # A failed later run must not change the existing tooltip, sheet links,
+        # dependency instances, hidden groups or the editor's active registry.
+        registry = (
+            copy.deepcopy(self.field_registry)
+            if datasource is self._datasource
+            else _registry(self, datasource)
+        )
+        staged_dependencies = {}
+        staged_groups = {}
+        staged_filters = {}
+
+        def binding_for(view):
+            original = view.find(f"datasource-dependencies[@datasource='{ds_name}']")
+            if original is None:
+                return None
+            if original not in staged_dependencies:
+                staged_dependencies[original] = copy.deepcopy(original)
+            return staged_dependencies[original]
+
+        dependencies = binding_for(source_view)
         if dependencies is None:
             raise ValueError(
                 f"Worksheet '{worksheet_name}' has no datasource dependencies."
-            )
-        panes = worksheet.findall("table/panes/pane")
-        if pane_index >= len(panes):
-            raise ValueError(
-                f"Worksheet '{worksheet_name}' has {len(panes)} pane(s); "
-                f"pane_index={pane_index} is out of range."
             )
 
         def ensure_column(local_name: str, binding, visited: set[str]) -> None:
             if local_name in visited:
                 return
             visited.add(local_name)
-            source_column = self._datasource.find(f"column[@name='{local_name}']")
+            source_column = datasource.find(f"column[@name='{local_name}']")
             if source_column is None:
                 return
             if binding.find(f"column[@name='{local_name}']") is None:
@@ -3011,7 +3162,7 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                 )
                 for token in re.findall(r"\[([^\]]+)\]", formula):
                     try:
-                        dependency = self.field_registry._find_field(token)
+                        dependency = registry._find_field(token)
                     except KeyError:
                         continue
                     ensure_column(dependency.local_name, binding, visited)
@@ -3019,14 +3170,18 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         def resolve_field(expression: str, binding=None, *, use_shelf=False) -> str:
             if binding is None:
                 binding = dependencies
-            normalized = self.field_registry.default_view_expression(expression)
-            ci = self.field_registry.parse_expression(normalized)
+            normalized = registry.default_view_expression(expression)
+            ci = registry.parse_expression(normalized)
+            if use_shelf:
+                subtotal = subtotal_reference(registry, binding, pane, ci)
+                if subtotal:
+                    return subtotal
             # A tooltip shelf may aggregate a bare dimension as ATTR. Only
             # inherit an unambiguous instance on this pane, never a target
             # sheet's filter binding or an explicitly requested expression.
             if use_shelf and not is_expression(expression) and ci.derivation == "None":
                 refs = {
-                    self.field_registry.resolve_full_reference(instance.get("name"))
+                    registry.resolve_full_reference(instance.get("name"))
                     for instance in binding.findall("column-instance")
                     if instance.get("column") == ci.column_local_name and instance.get("name")
                 }
@@ -3045,12 +3200,8 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                 instance.set("name", ci.instance_name)
                 instance.set("pivot", "key")
                 instance.set("type", ci.ci_type)
-            return self.field_registry.resolve_full_reference(ci.instance_name)
+            return registry.resolve_full_reference(ci.instance_name)
 
-        pane = panes[pane_index]
-        old_tooltip = pane.find("customized-tooltip")
-        if old_tooltip is not None:
-            pane.remove(old_tooltip)
         tooltip = etree.Element("customized-tooltip")
         if show_buttons is not None:
             tooltip.set("show-buttons", str(show_buttons).lower())
@@ -3081,7 +3232,8 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                     raise ValueError("Tooltip sheet needs a name")
                 target = self._find_worksheet(sheet["name"])
                 target_view = target.find("table/view")
-                if target_view is None or target_view.find(f"datasource-dependencies[@datasource='{ds_name}']") is None:
+                target_dependencies = binding_for(target_view) if target_view is not None else None
+                if target_dependencies is None:
                     raise ValueError("Tooltip target must use the same datasource")
                 dimensions = {}
                 for key in ("maxwidth", "maxheight"):
@@ -3098,15 +3250,14 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                 if not isinstance(filter_context, bool):
                     raise ValueError("Tooltip filter_context must be boolean")
                 instances = [resolve_field(field) for field in fields]
-                target_dependencies = target_view.find(f"datasource-dependencies[@datasource='{ds_name}']")
                 for field in fields:
                     resolve_field(field, target_dependencies)
-                local_names = [self.field_registry.parse_expression(self.field_registry.default_view_expression(f)).column_local_name for f in fields]
+                local_names = [registry.parse_expression(registry.default_view_expression(f)).column_local_name for f in fields]
                 caption = "Tooltip (" + ",".join(n.strip("[]") for n in local_names) + ")"
                 group_name = f"[{caption}]"
-                group = self._datasource.find(f"group[@name='{group_name}']")
+                group = datasource.find(f"group[@name='{group_name}']")
                 user_ns = "http://www.tableausoftware.com/xml/user"
-                if group is None:
+                if group is None and group_name not in staged_groups:
                     group = etree.Element("group", caption=caption, hidden="true", name=group_name)
                     group.set("name-style", "unqualified")
                     group.set(f"{{{user_ns}}}auto-column", "sheet_link")
@@ -3114,7 +3265,7 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                     crossjoin = etree.SubElement(group, "groupfilter", function="crossjoin")
                     for local_name in local_names:
                         etree.SubElement(crossjoin, "groupfilter", function="level-members", level=local_name)
-                    self._insert_datasource_group(group)
+                    staged_groups[group_name] = group
                 reference = f"[{ds_name}].{group_name}"
                 old = target_view.find(f"filter[@column='{reference}']")
                 if old is None:
@@ -3128,37 +3279,52 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
                     member.set(f"{{{user_ns}}}ui-action-filter", f"[Action - {sheet['name']}]")
                     member.set(f"{{{user_ns}}}ui-enumeration", "all")
                     member.set(f"{{{user_ns}}}ui-marker", "enumerate")
-                    target_view.findall("datasource-dependencies")[-1].addnext(action_filter)
                     old = action_filter
-                if filter_context:
-                    old.set("context", "true")
-                elif old.get("context") == "true":
-                    del old.attrib["context"]
-                slices = target_view.find("slices")
-                if slices is None:
-                    slices = etree.SubElement(target_view, "slices")
-                if not any(c.text == reference for c in slices.findall("column")):
-                    etree.SubElement(slices, "column").text = reference
+                staged_filters[target_view, reference] = (old, filter_context)
                 embed = etree.Element("Sheet", name=str(sheet["name"]), **dimensions)
                 embed.set("filter", ",".join(f"<{instance}>" for instance in instances))
                 run.text = html.unescape(etree.tostring(embed, encoding="unicode").removesuffix("/>")) + ">"
-                manifest = self.root.find("document-format-change-manifest")
-                if manifest is None:
-                    manifest = etree.Element("document-format-change-manifest")
-                    self.root.insert(0, manifest)
-                if manifest.find("VizInTooltipHideWorksheet") is None:
-                    etree.SubElement(manifest, "VizInTooltipHideWorksheet")
             elif has_field:
                 run.text = f"<{resolve_field(str(spec['field']), use_shelf=True)}>"
             else:
                 text = str(spec.get("text", ""))
                 run.text = "\u00c6\n" if text == "\n" else text
 
-        style = pane.find("style")
-        if style is not None:
-            style.addprevious(tooltip)
-        else:
+        # Publish the fully resolved edits only after every run has succeeded.
+        for original, staged in staged_dependencies.items():
+            if len(staged) != len(original):
+                original[:] = list(staged)
+        if staged_filters:
+            for (target_view, reference), (action_filter, context) in staged_filters.items():
+                if action_filter.getparent() is None:
+                    target_view.findall("datasource-dependencies")[-1].addnext(action_filter)
+                if context:
+                    action_filter.set("context", "true")
+                elif action_filter.get("context") == "true":
+                    del action_filter.attrib["context"]
+                slices = target_view.find("slices")
+                if slices is None:
+                    slices = etree.SubElement(target_view, "slices")
+                if not any(c.text == reference for c in slices.findall("column")):
+                    etree.SubElement(slices, "column").text = reference
+            owner = copy.copy(self)
+            owner._datasource = datasource
+            for group in staged_groups.values():
+                owner._insert_datasource_group(group)
+            manifest = self.root.find("document-format-change-manifest")
+            if manifest is None:
+                manifest = etree.Element("document-format-change-manifest")
+                self.root.insert(0, manifest)
+            if manifest.find("VizInTooltipHideWorksheet") is None:
+                etree.SubElement(manifest, "VizInTooltipHideWorksheet")
+        old_tooltip = pane.find("customized-tooltip")
+        if old_tooltip is not None:
+            pane.remove(old_tooltip)
+        anchor = next((node for node in pane if node.tag in {"customized-label", "style"}), None)
+        if anchor is None:
             pane.append(tooltip)
+        else:
+            anchor.addprevious(tooltip)
         return f"Configured custom tooltip on '{worksheet_name}'"
 
     def set_worksheet_selection_relaxation(
@@ -3604,6 +3770,23 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
             if ws.get("name") == name:
                 return ws
         raise ValueError(f"Worksheet '{name}' not found")
+
+    def add_worksheet_extension(
+        self,
+        worksheet_name: str,
+        manifest: dict,
+        bindings: dict[str, list[str]],
+        settings: dict | None = None,
+    ) -> str:
+        """Declare a Viz Extension and bind its custom slots to configured fields.
+
+        Prepare a single-pane worksheet with the exact field instances needed by
+        the extension. Virtual Measure Names and Values require measure_values.
+        This writes the workbook binding and does not load the extension URL.
+        """
+        from .dashboard_extensions import add_worksheet_extension
+
+        return add_worksheet_extension(self, worksheet_name, manifest, bindings, settings)
 
     def configure_worksheet_time_series(
         self, worksheet_name: str, field: str, periods: int, period_type: str = "year",
@@ -4103,6 +4286,22 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         from .area_annotation import add_area_annotation
         return add_area_annotation(self, worksheet_name, x_axis, y_axis, bounds, runs, background_color)
 
+    def set_manual_sort(
+        self, worksheet_name: str, field: str, members: list, direction: str = "ASC"
+    ) -> str:
+        """Set the native member order for one discrete worksheet field."""
+        from .table_controls import set_manual_sort
+
+        return set_manual_sort(self, worksheet_name, field, members, direction)
+
+    def set_total_position(
+        self, worksheet_name: str, *, rows: str | None = None, columns: str | None = None
+    ) -> str:
+        """Position visible totals without changing which totals are shown."""
+        from .table_controls import set_total_position
+
+        return set_total_position(self, worksheet_name, rows, columns)
+
     def set_computed_sort(self, worksheet_name: str, field: str, using: str, direction: str = "DESC") -> str:
         """Set an independent dimension sort using an aggregate already on the worksheet."""
         if direction not in ("ASC", "DESC"):
@@ -4121,22 +4320,11 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         if measure.derivation == "None" or metric.is_table_calculation:
             raise ValueError("Sort key must be aggregated before table calculations")
         column = registry.resolve_full_reference(dimension.instance_name)
-        for parent in list(view.findall("shelf-sorts")):
-            for old in list(parent):
-                if old.get("dimension-to-sort") == column:
-                    parent.remove(old)
-            if not len(parent):
-                view.remove(parent)
-        for old in list(view.findall("computed-sort")):
-            if old.get("column") == column:
-                view.remove(old)
+        from .table_controls import replace_sort
+
         tag = etree.Element("computed-sort", column=column, direction=direction,
                             using=registry.resolve_full_reference(measure.instance_name))
-        anchor = next((v for v in view if v.tag in ("slices", "aggregation")), None)
-        if anchor is None:
-            view.append(tag)
-        else:
-            anchor.addprevious(tag)
+        replace_sort(view, column, tag)
         return f"Sorted {field} by {using} {direction}"
 
     def set_named_color_palette(self, field: str, palette: str) -> str:
@@ -4289,9 +4477,26 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
         worksheet_name: str,
         runs: list[dict],
     ) -> str:
-        """设置工作表的富文本动态标题。"""
-        import re
+        """Set a title using formatted text and fields already present on the sheet."""
+        from .native_encodings import _instance
+
         ws = self._find_worksheet(worksheet_name)
+        field_refs = {}
+        for index, item in enumerate(runs):
+            if not isinstance(item, dict):
+                raise ValueError("Each title run must be an object")
+            if "field" not in item:
+                continue
+            if "text" in item or "parameter" in item:
+                raise ValueError("Give a field or text in a single title run")
+            ci = _instance(self.field_registry, item["field"])
+            matches = ws.xpath(
+                "./table/view/datasource-dependencies[@datasource=$source]/column-instance[@name=$name]",
+                source=self.field_registry.datasource_name, name=ci.instance_name,
+            )
+            if not matches:
+                raise ValueError("The title field must already be present on this worksheet")
+            field_refs[index] = self.field_registry.resolve_full_reference(ci.instance_name)
         layout_opts = ws.find("layout-options")
         if layout_opts is None:
             layout_opts = etree.Element("layout-options")
@@ -4311,7 +4516,7 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
 
         ds_name = self._datasource.get("name", "")
 
-        for run_dict in runs:
+        for index, run_dict in enumerate(runs):
             r = etree.SubElement(formatted_text, "run")
             if run_dict.get("bold"):
                 r.set("bold", "true")
@@ -4324,6 +4529,9 @@ class TWBEditor(ParametersMixin, ConnectionsMixin, ChartsMixin, DashboardsMixin)
             if run_dict.get("fontname"):
                 r.set("fontname", str(run_dict["fontname"]))
 
+            if index in field_refs:
+                r.text = f"<{field_refs[index]}>"
+                continue
             raw_text = str(run_dict.get("text", ""))
 
             def _replace_placeholder(match):

@@ -24,7 +24,7 @@ def test_phone_layout_is_automatic_and_derived_from_default_objects():
                     "direction": "horizontal",
                     "children": [
                         {"type": "worksheet", "name": "First"},
-                        {"type": "worksheet", "name": "Second"},
+                        {"type": "worksheet", "name": "Second", "show_title": False},
                     ],
                 },
             ],
@@ -47,6 +47,19 @@ def test_phone_layout_is_automatic_and_derived_from_default_objects():
         for node in dashboard.findall("zones//zone")
         if node.find("zone") is None
     ]
+
+    editor.enable_automatic_phone_layout(
+        "Dashboard", text_replacements={"Heading": "Phone heading"},
+        titled_worksheets=["Second"],
+    )
+    phone = dashboard.find("devicelayouts/devicelayout")
+    assert phone.findtext(".//zone/formatted-text/run") == "Phone heading"
+    assert phone.find(".//zone[@name='Second']").get("show-title") is None
+    assert etree.tostring(dashboard.find("zones")) == before
+    before_phone = etree.tostring(phone)
+    with pytest.raises(ValueError, match="missing"):
+        editor.enable_automatic_phone_layout("Dashboard", titled_worksheets=["missing"])
+    assert etree.tostring(dashboard.find("devicelayouts/devicelayout")) == before_phone
 
 
 @pytest.mark.parametrize("height", [True, 0, -1, "280"])

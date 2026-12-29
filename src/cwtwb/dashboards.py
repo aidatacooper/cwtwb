@@ -90,6 +90,7 @@ VALID_LAYOUT_NODE_TYPES = {
     "filter",
     "set_control",
     "paramctrl",
+    "currpage",
     "color",
     "size",
     "navigation_button",
@@ -433,8 +434,7 @@ def add_dashboard_dependencies(editor, db: etree._Element, layout_dict: dict) ->
         if params_ds is not None:
             param_deps = etree.Element("datasource-dependencies")
             param_deps.set("datasource", "Parameters")
-            for col in params_ds.findall("column"):
-                param_deps.append(copy.deepcopy(col))
+            param_deps.extend(editor._parameter_dependency_columns(params_ds))
             db_datasources.addnext(param_deps)
 
     if not filter_zones:
@@ -1237,6 +1237,12 @@ def set_local_ok(fi) -> bool:
 class DashboardsMixin:
     """Mixin providing dashboard creation and action methods for TWBEditor."""
 
+    def bind_map_viewport_parameter(self, dashboard_name: str, worksheet_name: str, parameter_name: str) -> str:
+        """Write view bounds from a dashboard map to an existing spatial parameter."""
+        from .map_viewport import bind_map_viewport_parameter
+
+        return bind_map_viewport_parameter(self, dashboard_name, worksheet_name, parameter_name)
+
     def copy_default_device_layout(self, dashboard_name: str, device_name: str = "Phone") -> str:
         """Preserve the default canvas in a custom Phone or Tablet layout."""
         from .device_layouts import copy_default_device_layout
@@ -1247,12 +1253,15 @@ class DashboardsMixin:
         dashboard_name: str,
         worksheet_height: int = 280,
         worksheet_heights: dict[str, int | None] | None = None,
+        *, text_replacements: dict[str, str] | None = None,
+        titled_worksheets: list[str] | None = None,
     ) -> str:
         """Generate a phone stack. A height of None omits that sheet on Phone."""
         from .device_layouts import enable_automatic_phone_layout
 
         return enable_automatic_phone_layout(
-            self, dashboard_name, worksheet_height, worksheet_heights
+            self, dashboard_name, worksheet_height, worksheet_heights,
+            text_replacements=text_replacements, titled_worksheets=titled_worksheets,
         )
 
     def _remove_existing_dashboard(self, dashboard_name: str) -> None:
@@ -1265,6 +1274,9 @@ class DashboardsMixin:
                     identity = dashboard.find("simple-id")
                     graph = self.root.find("datagraph/graph")
                     if identity is not None and graph is not None:
+                        from .map_viewport import remove_map_viewport_bindings
+
+                        remove_map_viewport_bindings(self.root, identity.get("uuid"))
                         nodes = graph.find("nodes")
                         targets = [n for n in nodes if n.get("dashboard-identifier") == identity.get("uuid")]
                         input_pins = {n.get("visibility-input-guid") for n in targets}
@@ -1316,8 +1328,14 @@ class DashboardsMixin:
                 minimum = layout_dict.get("min_" + axis)
                 if any(type(bound) is not int or bound < 1 for bound in (minimum, maximum)) or minimum > maximum:
                     raise ValueError(f"Invalid dashboard range for {axis}")
-        from .layout import validate_set_controls
+        from .layout import validate_dashboard_controls, validate_page_controls, validate_set_controls
+
+        validate_dashboard_controls(layout_dict, self._parameters)
+
         validate_set_controls(layout_dict, self)
+        initial_pages = validate_page_controls(layout_dict, self)
+        if initial_pages and worksheet_names and not initial_pages.keys() <= set(worksheet_names):
+            raise ValueError("currpage initial pages require their worksheets in worksheet_names")
 
         # Guided authoring can refine a dashboard more than once. Replace any
         # existing dashboard/window pair with the same name so Tableau never
@@ -1390,6 +1408,14 @@ class DashboardsMixin:
             worksheet_names=(worksheet_names or []),
             worksheet_options=worksheet_options,
         )
+        window = self._find_window(dashboard_name, window_class="dashboard")
+        for viewpoint in window.findall("viewpoints/viewpoint"):
+            page = initial_pages.get(viewpoint.get("name"))
+            if page is not None:
+                current = etree.Element("current-page")
+                bucket = etree.SubElement(etree.SubElement(current, "multibucket"), "bucket")
+                bucket.text = str(page)
+                viewpoint.insert(0, current)
         if previous_id:
             target = next(n for n in self.root.findall("windows/window[@class='dashboard']")
                           if n.get("name") == dashboard_name)

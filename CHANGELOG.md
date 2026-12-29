@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Workbook authoring
+
+- Bind a map viewport to a spatial parameter, declare worksheet Viz Extensions, render URL image roles and share a Pages control.
+- Customize phone labels, mark animations, missing-value symbols, worksheet titles and layer-specific tooltips.
+- Refresh parameter domains and defaults on open, apply manual sorting and total position, and use continuous weeks.
+- Join two Hyper tables with several comparisons and explicit null handling. Reject unknown relationship operators and invalid control references.
+- Preserve tooltip state on failed replacement, maintain subtotal bindings, keep box plot mark detail and distinguish blank filter members from empty selections.
+
 ### Added
 
 - Native worksheet captions, field label styles, computed sorts, area annotations,

@@ -95,6 +95,8 @@ class ChartsMixin:
         With ``map_layer_mode="native"``, each ``map_layers`` entry may specify
         ``datasource`` by existing source name or unique caption. Its fields
         resolve independently; omitted datasource uses the active source.
+        Set ``geometry_as_detail=True`` on a native layer to keep its spatial
+        field on Detail alongside a separate mark identifier.
         """
 
         return dispatch_configure_chart(
@@ -353,6 +355,8 @@ class ChartsMixin:
         size_style: Optional[dict] = None,
         gridline_style: Optional[dict] = None,
         hide_sort_controls: Optional[bool] = None,
+        animation_enabled: Optional[bool] = None,
+        animation_duration: Optional[float] = None,
     ) -> str:
         """Apply worksheet-level styling after chart configuration.
 
@@ -539,6 +543,8 @@ class ChartsMixin:
             table_formats=table_formats,
             legend_style=legend_style,
             resolved_axis_style=resolved_axis_style,
+            animation_enabled=animation_enabled,
+            animation_duration=animation_duration,
         )
         for specification, reference in dynamic_axis_titles:
             self._set_parameter_axis_title(ws, reference, specification["title_parameter"], specification.get("scope", "cols"), specification.get("class", "0"))

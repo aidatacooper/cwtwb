@@ -227,6 +227,11 @@ generate_layout_yaml("output/layout.yaml", layout_tree, ascii_preview)
 - `layout_schema`：规范的 dashboard layout tree
 - `_ascii_layout_preview`：可选的人类/Agent 审阅辅助信息
 
+## 主分支新增能力
+
+[工作簿控件与可运行示例](docs/workbook-controls.md) 涵盖动态参数、区间连接、地图视野联动、工作表扩展和手机布局。
+编辑器会校验参数引用，更新提示失败时保留原内容。使用这些功能需要安装包含本次变更的源码版本，已发布的 Alpha 版功能范围不同。
+
 ## 亮点
 
 | 领域 | 能力 |

@@ -80,7 +80,6 @@ _REMOTE_TYPE_BY_DATATYPE = {
     "string": "130",
 }
 _DEBUG_REMOTE_TYPE_BY_DATATYPE = {
-    "spatial": "128",
     "boolean": "BOOL",
     "date": "DATE",
     "datetime": "DATETIME",
@@ -254,7 +253,7 @@ def _inspect_hyper_fields(filepath: str, table_name: str) -> list[dict[str, Any]
                         datatype = "date"
                     elif "TIMESTAMP" in type_name:
                         datatype = "datetime"
-                    elif any(
+                    elif type_name == "INT" or any(
                         token in type_name
                         for token in ("BIG_INT", "SMALL_INT", "INTEGER")
                     ):
@@ -266,7 +265,7 @@ def _inspect_hyper_fields(filepath: str, table_name: str) -> list[dict[str, Any]
                         datatype = "real"
                     else:
                         datatype = "string"
-                    name = str(column.name).strip('"')
+                    name = column.name.unescaped
                     role = "measure" if datatype == "spatial" else _infer_external_role(name, datatype)
                     fields.append(
                         {
@@ -278,7 +277,7 @@ def _inspect_hyper_fields(filepath: str, table_name: str) -> list[dict[str, Any]
                                 role,
                                 datatype,
                             ),
-                            "semantic_role": infer_tableau_semantic_role(name),
+                            "semantic_role": "" if datatype == "spatial" else infer_tableau_semantic_role(name),
                         }
                     )
     except Exception:
@@ -348,12 +347,23 @@ def _default_aggregation(datatype: str) -> str | None:
     """Return default aggregation for a field type.
 
     - numeric (integer/real) → "Sum"
+    - spatial → "Collect"
     - date/datetime → None (no aggregation, treated as dimension)
     - other → None
     """
     if datatype in {"integer", "real"}:
         return "Sum"
+    if datatype == "spatial":
+        return "Collect"
     return None
+
+
+def _add_debug_remote_type(record: etree._Element, datatype: str) -> None:
+    debug_type = _DEBUG_REMOTE_TYPE_BY_DATATYPE.get(datatype)
+    if debug_type is not None:
+        attributes = etree.SubElement(record, "attributes")
+        debug_attr = etree.SubElement(attributes, "attribute", datatype="string", name="DebugRemoteType")
+        debug_attr.text = f'"{debug_type}"'
 
 
 def _column_values_from_rows(rows: list[list[Any]], index: int) -> list[Any]:
@@ -1122,11 +1132,7 @@ class ConnectionsMixin:
                 collation = etree.SubElement(metadata_record, "collation")
                 collation.set("flag", "1")
                 collation.set("name", "LZH_RCN_S2")
-            attributes = etree.SubElement(metadata_record, "attributes")
-            debug_attr = etree.SubElement(attributes, "attribute")
-            debug_attr.set("datatype", "string")
-            debug_attr.set("name", "DebugRemoteType")
-            debug_attr.text = f"\"{_DEBUG_REMOTE_TYPE_BY_DATATYPE[field['datatype']]}\""
+            _add_debug_remote_type(metadata_record, field["datatype"])
             if object_id:
                 etree.SubElement(metadata_record, "object-id").text = f"[{object_id}]"
 
@@ -1159,8 +1165,9 @@ class ConnectionsMixin:
         conn_name: str,
         tables: list[dict[str, Any]],
         relationships: Optional[List[dict]] = None,
+        physical_join: etree._Element | None = None,
     ) -> None:
-        """Rebuild datasource metadata for an Excel workbook with multiple sheets."""
+        """Build inspected workbook tables or a single physical Hyper join."""
 
         if not tables:
             self._reinit_fields()
@@ -1207,8 +1214,13 @@ class ConnectionsMixin:
         for old_rel in fed_conn.findall("relation"):
             fed_conn.remove(old_rel)
 
-        collection = etree.SubElement(fed_conn, "relation")
-        collection.set("type", "collection")
+        if physical_join is None:
+            collection = etree.SubElement(fed_conn, "relation", type="collection")
+        else:
+            # The validated join contains a clause. Append both physical leaves
+            # to that same relation before mirroring it as one logical object.
+            fed_conn.append(physical_join)
+            collection = physical_join
 
         normalized_tables: list[dict[str, Any]] = []
         for index, table in enumerate(tables):
@@ -1216,6 +1228,8 @@ class ConnectionsMixin:
             fields = list(table.get("fields", []))
             is_primary = index == 0
             object_id = f"{table_name}_{_generate_uuid().strip('{}').replace('-', '')}"
+            if physical_join is not None and not is_primary:
+                object_id = normalized_tables[0]["id"]
             table_fields: list[dict[str, Any]] = []
             for field in fields:
                 field_name = str(field.get("name", "")).strip()
@@ -1285,10 +1299,11 @@ class ConnectionsMixin:
                 relationships_el.remove(child)
 
         table_objects: list[dict[str, Any]] = []
-        for table in normalized_tables:
+        logical_tables = normalized_tables if physical_join is None else normalized_tables[:1]
+        for table in logical_tables:
             table_name = table["name"]
             table_object_id = table["id"]
-            relation = table["relation"]
+            relation = table["relation"] if physical_join is None else physical_join
             obj = etree.SubElement(objects_el, "object")
             obj.set("caption", table_name)
             obj.set("id", table_object_id)
@@ -1430,14 +1445,10 @@ class ConnectionsMixin:
                     collation = etree.SubElement(metadata_record, "collation")
                     collation.set("flag", "1")
                     collation.set("name", "LZH_RCN_S2")
-                attributes = etree.SubElement(metadata_record, "attributes")
-                debug_attr = etree.SubElement(attributes, "attribute")
-                debug_attr.set("datatype", "string")
-                debug_attr.set("name", "DebugRemoteType")
-                debug_attr.text = f"\"{_DEBUG_REMOTE_TYPE_BY_DATATYPE[field['datatype']]}\""
+                _add_debug_remote_type(metadata_record, field["datatype"])
                 etree.SubElement(metadata_record, "object-id").text = f"[{table_object_id}]"
 
-                if field["is_primary"] or field["is_shared"]:
+                if physical_join is not None or field["is_primary"] or field["is_shared"]:
                     template = top_level_templates.get(field["local_name"])
                     if template is None:
                         col = etree.Element("column")
@@ -1454,7 +1465,7 @@ class ConnectionsMixin:
                             col.set("default-format", "*00000")
                     elif "semantic-role" in col.attrib:
                         del col.attrib["semantic-role"]
-                    if not field["is_primary"]:
+                    if not field["is_primary"] and physical_join is None:
                         col.set("hidden", "true")
                     elif "hidden" in col.attrib:
                         del col.attrib["hidden"]
@@ -1465,7 +1476,7 @@ class ConnectionsMixin:
                         col.attrib.pop("caption", None)
                     top_level_columns.append(col)
 
-        for table in normalized_tables:
+        for table in logical_tables:
             internal_col = etree.Element("column")
             internal_col.set("caption", table["name"])
             internal_col.set(
@@ -1907,60 +1918,8 @@ class ConnectionsMixin:
 
         return f"Configured CSV connection to {filepath} (file: {source_filename})"
 
-    def set_hyper_connection(
-        self,
-        filepath: str,
-        table_name: str = "Extract",
-        tables: Optional[List[dict]] = None,
-        relationships: Optional[List[dict]] = None,
-        field_overrides: Optional[dict[str, dict[str, str]]] = None,
-    ) -> str:
-        """Configure the datasource to use a local Hyper extract connection.
-
-        Parameters
-        ----------
-        filepath : str
-            Path to the ``.hyper`` file.
-        table_name : str
-            Table name for single-table mode (ignored when *tables* is given).
-        tables : list[dict] | None
-            For multi-table hyper files.  Each dict must have a ``"name"``
-            key and may have an optional ``"columns"`` list of column-name
-            strings.  The first entry is the *primary* table.
-        relationships : list[dict] | None
-            Explicit logical relationships using ``left``, ``right`` table
-            names and ``keys`` physical-field pairs. In this mode every table
-            is inspected with its real Hyper datatypes; ``table`` optionally
-            specifies its physical Extract table separately from ``name``.
-            No physical joins or inferred first-match keys are created.
-        field_overrides : dict[str, dict] | None
-            Override inspected physical fields with ``caption``, ``role`` or
-            ``field_type``. Relationship fields may be qualified as
-            ``<logical table>.<physical field>``.
-        """
-        logical_tables = None
-        if relationships is not None:
-            from .hyper_relationships import prepare_logical_tables
-            logical_tables = prepare_logical_tables(filepath, tables, relationships)
-            logical_tables = _apply_external_field_overrides(
-                logical_tables,
-                field_overrides,
-            )
-        inspected_fields = (
-            _inspect_hyper_fields(filepath, table_name)
-            if not tables
-            else []
-        )
-        if inspected_fields:
-            inspected_fields = _apply_external_field_overrides(
-                [{"name": table_name, "fields": inspected_fields}],
-                field_overrides,
-            )[0]["fields"]
-        elif field_overrides is not None and logical_tables is None:
-            raise ValueError(
-                "field_overrides require an inspected single-table or logical-relationship Hyper schema"
-            )
-
+    def _set_hyper_endpoint(self, filepath: str) -> tuple[etree._Element, str]:
+        """Set the single named connection shared by Hyper table modes."""
         # 1. Update <connection class='federated'>
         fed_conn = self._datasource.find("connection[@class='federated']")
         if fed_conn is None:
@@ -1994,6 +1953,97 @@ class ConnectionsMixin:
         hyper_conn.set("sslmode", "")
         hyper_conn.set("tablename", "Extract")
         hyper_conn.set("username", "")
+        return fed_conn, conn_name
+
+    def set_hyper_join_connection(
+        self,
+        filepath: str,
+        left: str,
+        right: str,
+        conditions: list[dict],
+        *,
+        join_type: str = "inner",
+        left_alias: str | None = None,
+        right_alias: str | None = None,
+        field_overrides: dict[str, dict[str, str]] | None = None,
+    ) -> str:
+        """Physically join two Extract tables in one local Hyper file.
+
+        Each condition uses left and right physical field names and an op
+        (=, <>, <, <=, >, >=). Conditions are ANDed. A date operand may use
+        left_if_null or right_if_null set to "today". Use distinct aliases for
+        a self-join. Field overrides may be qualified with the alias.
+        """
+        from .hyper_joins import prepare_physical_join
+
+        path = str(Path(filepath).resolve())
+        tables, join = prepare_physical_join(
+            path, left, right, conditions, join_type=join_type,
+            left_alias=left_alias, right_alias=right_alias,
+            field_overrides=field_overrides,
+        )
+        _, conn_name = self._set_hyper_endpoint(path)
+        self._rebuild_excel_multi_table_metadata(
+            conn_name=conn_name, tables=tables, physical_join=join,
+        )
+        return f"Configured Hyper physical {join_type} join: {left} and {right}"
+
+    def set_hyper_connection(
+        self,
+        filepath: str,
+        table_name: str = "Extract",
+        tables: Optional[List[dict]] = None,
+        relationships: Optional[List[dict]] = None,
+        field_overrides: Optional[dict[str, dict[str, str]]] = None,
+    ) -> str:
+        """Configure the datasource to use a local Hyper extract connection.
+
+        Parameters
+        ----------
+        filepath : str
+            Path to the ``.hyper`` file.
+        table_name : str
+            Table name for single-table mode (ignored when *tables* is given).
+        tables : list[dict] | None
+            For multi-table hyper files.  Each dict must have a ``"name"``
+            key and may have an optional ``"columns"`` list of column-name
+            strings.  The first entry is the *primary* table.
+        relationships : list[dict] | None
+            Explicit logical relationships using ``left``, ``right`` table
+            names and ``keys`` physical-field pairs. In this mode every table
+            is inspected with its real Hyper datatypes; ``table`` optionally
+            specifies its physical Extract table separately from ``name``.
+            The only supported operator is equality. Unknown options are
+            rejected. For physical joins use set_hyper_join_connection.
+        field_overrides : dict[str, dict] | None
+            Override inspected physical fields with ``caption``, ``role`` or
+            ``field_type``. Relationship fields may be qualified as
+            ``<logical table>.<physical field>``.
+        """
+        logical_tables = None
+        if relationships is not None:
+            from .hyper_relationships import prepare_logical_tables
+            logical_tables = prepare_logical_tables(filepath, tables, relationships)
+            logical_tables = _apply_external_field_overrides(
+                logical_tables,
+                field_overrides,
+            )
+        inspected_fields = (
+            _inspect_hyper_fields(filepath, table_name)
+            if not tables
+            else []
+        )
+        if inspected_fields:
+            inspected_fields = _apply_external_field_overrides(
+                [{"name": table_name, "fields": inspected_fields}],
+                field_overrides,
+            )[0]["fields"]
+        elif field_overrides is not None and logical_tables is None:
+            raise ValueError(
+                "field_overrides require an inspected single-table or logical-relationship Hyper schema"
+            )
+
+        fed_conn, conn_name = self._set_hyper_endpoint(filepath)
 
         if logical_tables is not None:
             self._rebuild_excel_multi_table_metadata(

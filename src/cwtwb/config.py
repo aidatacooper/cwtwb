@@ -11,6 +11,9 @@ import os
 import uuid
 from pathlib import Path
 
+SPATIAL_PARAMETER_PREFIX = "_.fcp.SpatialParameters.true..."
+SPATIAL_PARAMETER_COLUMN = SPATIAL_PARAMETER_PREFIX + "column"
+
 
 def _generate_uuid() -> str:
     """Generate an uppercase UUID string: {XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}."""

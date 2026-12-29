@@ -1,0 +1,61 @@
+# Working with the new workbook controls
+
+These examples target the source revision containing these changes. Check your installed build before using them. The Python editor and workbook MCP tools share the option names. For a complete working example of an extension manifest, see [the packaging tests](../tests/test_worksheet_viz_extensions.py).
+
+## Choosing an API
+
+| Goal | Where to start |
+| --- | --- |
+| Date windows, live lists, default values, manual order, total placement, filter initialization | [Parameters and table controls](parameter-and-table-controls.md) |
+| Time intervals spanning two tables or multiple comparisons | [Physical Hyper joins](hyper-joins.md) |
+| Subtotal-aware tooltips, box plots, named map layers and geometry detail | [Tooltips and marks](tooltip-and-mark-controls.md) |
+| Source map controls a second map | Bind the viewport to a spatial parameter |
+| Separate phone and desktop text | Override the phone layout |
+| Animate one sheet, leave other sheets static | Configure each worksheet's animation settings |
+| Add a chart extension inside a worksheet | Declare a worksheet extension and bind its slots |
+
+## A working example with no external data
+
+The sample creates a text table with a field-backed title. The mobile heading has its own label. A misspelled parameter or an unsupported control mode raises a validation error before the existing dashboard is replaced.
+
+~~~python
+from cwtwb import TWBEditor
+
+e = TWBEditor("")
+e.add_parameter("Period", "string", "A", domain_type="list", allowed_values=["A", "B"])
+e.add_worksheet("Sales")
+e.configure_chart("Sales", mark_type="Text", rows=["Category"], label="SUM(Sales)")
+e.set_worksheet_rich_title("Sales", [{"text": "Total "}, {"field": "SUM(Sales)", "bold": True}])
+e.configure_worksheet_style("Sales", animation_enabled=True, animation_duration=2)
+e.add_dashboard("Board", layout={"type": "container", "children": [
+    {"type": "text", "text": "Weekly performance"},
+    {"type": "worksheet", "name": "Sales", "show_title": True},
+    {"type": "paramctrl", "parameter": "Period", "mode": "compact"},
+]})
+e.enable_automatic_phone_layout(
+    "Board", worksheet_heights={"Sales": 315},
+    text_replacements={"Weekly performance": "Week"}, titled_worksheets=["Sales"],
+)
+e.save("board.twb")
+~~~
+
+Animation duration is in seconds. Disable an auxiliary worksheet's animation with `animation_enabled=False`. The field in a title must already occur on that sheet in the active data source. Dashboard text zones support static text and parameter runs. Put aggregate fields in the worksheet title. A text replacement needs an exact match in a single-run text zone. A height of `None` omits the sheet from the phone layout.
+
+## Drive a second map from the current viewport
+
+1. Create the parameter with `e.add_parameter("Bounds", "spatial", "POLYGON EMPTY", domain_type="any")`. Supply WKT for the intended initial view when the first state matters.
+2. Configure a map worksheet named `District` and a second sheet that uses `[Parameters].[Bounds]` in a spatial calculation. Add the filter to the second sheet.
+3. Place both sheets on `Board` and call `e.bind_map_viewport_parameter("Board", "District", "Bounds")`. A parameter has one writer. The editor checks that the source map belongs to this dashboard.
+
+Configure the dashboard before binding its viewport. If the dashboard is removed and rebuilt, bind again. The [viewport tests](../tests/test_map_viewport.py) exercise replacement and reopening.
+
+## Other controls
+
+- Use `e.set_field_image_role("Photo", "url")` for a string dimension containing image URLs. An empty role clears the setting. Tableau needs access to the image host at display time.
+- Use `e.set_shape_palette("Status", {"NULL": ":filled/circle"}, null_shape=":filled/diamond")` to keep a literal category distinct from the native missing value. PNG paths are supported too.
+- Set a matching Pages shelf on every target sheet. Add a layout child such as `{"type": "currpage", "worksheets": ["Sales", "Profit"], "loop": True, "initial_page": 1}`. This creates one shared page control.
+- Call `e.add_worksheet_extension(sheet, manifest, bindings, settings)` on a configured, single-pane sheet. The manifest accepts up to four custom slots and each binding is an ordered list of expressions already used by the worksheet. The editor validates the declared count, data and role constraints. Packaging a manifest does not grant a license, install an extension, or authorize its HTTPS origin on a Tableau site.
+
+## Declarative builds
+
+In a run-spec, put `image_role` on field properties, `null_shape` in a shape palette, and animation options inside the worksheet's `style`. Worksheets also accept `title_runs` and `viz_extension` (manifest, bindings and optional settings). On a dashboard, use `map_viewports` with a list of objects containing `worksheet_name` and `parameter_name`, and pass phone overrides in `automatic_phone_layout`. The same validation runs as for the Python methods.

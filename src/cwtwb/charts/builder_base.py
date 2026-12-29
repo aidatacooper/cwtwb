@@ -575,7 +575,7 @@ class BaseChartBuilder:
                         reference = parsed.column_local_name
                     return f"[{ds_name}].{reference}"
                 parsed = self.field_registry.parse_expression(expression)
-                reference = parsed.instance_name if parsed.derivation in {"InOut", *_TEMPORAL_DERIVATIONS, "Day-Trunc", "Month-Trunc", "Quarter-Trunc", "Year-Trunc"} else parsed.column_local_name
+                reference = parsed.instance_name if parsed.derivation in {"InOut", *_TEMPORAL_DERIVATIONS, "Day-Trunc", "Week-Trunc", "Month-Trunc", "Quarter-Trunc", "Year-Trunc"} else parsed.column_local_name
                 return f"[{ds_name}].{reference}"
 
             for specification in specifications:
@@ -1848,6 +1848,7 @@ class MapChartBuilder(BaseChartBuilder):
     datasource      : str   – existing source name or unique caption (native mode)
     mark_type       : str   – e.g. "Automatic", "Multipolygon"
     geometry        : str   – spatial field expression for geometry encoding
+    geometry_as_detail : bool – include geometry alongside explicit Detail (native mode)
     color           : str   – field expression for color encoding
     size            : str   – field expression for size encoding
     tooltip         : str | list[str]
@@ -1899,6 +1900,14 @@ class MapChartBuilder(BaseChartBuilder):
                     raise ValueError("Per-layer datasource requires map_layer_mode='native'")
                 if not isinstance(layer["datasource"], str) or not layer["datasource"].strip():
                     raise ValueError("Map layer datasource must be a nonempty name or caption")
+            if "geometry_as_detail" in layer:
+                if map_layer_mode != "native" or not isinstance(layer["geometry_as_detail"], bool):
+                    raise ValueError("geometry_as_detail requires native mode and a boolean value")
+                geometry = layer.get("geometry")
+                if not isinstance(geometry, str) or not geometry.strip():
+                    raise ValueError("geometry_as_detail requires an explicit geometry field")
+                if layer["geometry_as_detail"] and geometry.strip("[]") == "Geometry (generated)":
+                    raise ValueError("geometry_as_detail requires a spatial field, not generated geometry")
             values = layer.get("measure_values", [])
             if not isinstance(values, list) or not all(isinstance(v, str) and v for v in values):
                 raise ValueError("Map layer measure_values must be a list of expressions")
@@ -2247,25 +2256,16 @@ class MapChartBuilder(BaseChartBuilder):
             details = spec.get("detail", [])
             if isinstance(details, str):
                 details = [details]
-            for expression in dict.fromkeys(details + spec.get("map_fields", [])):
-                etree.SubElement(
-                    enc, "lod", column=helper._field_ref(instances, expression, ds_name)
-                )
-            # A native buffer/geometry layer without a Detail field does not
-            # resolve its geometry, so the map stays at world scale instead of
-            # zooming to the buffer. Tableau-authored workbooks pair the
-            # geometry encoding with a matching Detail (``lod``) encoding; add
-            # it automatically when the caller supplied no detail of its own.
-            if (
-                spec.get("geometry")
-                and not details
-                and not spec.get("map_fields")
-            ):
-                etree.SubElement(
-                    enc,
-                    "lod",
-                    column=helper._field_ref(instances, spec["geometry"], ds_name),
-                )
+            detail_fields = details + spec.get("map_fields", [])
+            # Keep the legacy geometry fallback for layers without Detail.
+            # Opt in when a spatial mark must also retain a business ID.
+            if spec.get("geometry") and spec.get("geometry_as_detail", not detail_fields):
+                detail_fields = [spec["geometry"], *detail_fields]
+            references = dict.fromkeys(
+                helper._field_ref(instances, expression, ds_name) for expression in detail_fields
+            )
+            for ref in references:
+                etree.SubElement(enc, "lod", column=ref)
             if mark in {"Map", "Multipolygon"} and not spec.get("geometry"):
                 etree.SubElement(
                     enc, "geometry", column=f"[{ds_name}].[Geometry (generated)]"

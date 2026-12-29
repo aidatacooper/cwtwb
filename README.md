@@ -283,6 +283,14 @@ Use `validate_formula=False` only when targeting a newer Tableau function that
 is not yet in the packaged catalog. Existing workbooks can be reviewed with
 `audit_calculated_fields()`. Repairs are separate and default to `dry_run=True`.
 
+## New on the main branch
+
+[Workbook controls and runnable examples](docs/workbook-controls.md) cover dynamic
+parameters, interval joins, map viewport actions, worksheet extensions and
+phone-specific layouts. The editor now validates parameter references and
+preserves prior tooltip content when a replacement fails. Install from this
+revision for these changes. The published alpha below has a different feature set.
+
 ## Highlights
 
 | Area | What you get |

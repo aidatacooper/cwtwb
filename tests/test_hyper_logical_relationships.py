@@ -318,3 +318,50 @@ def test_real_hyper_keeps_many_facts_and_goal_only_period(tmp_path):
         bundled = next(name for name in archive.namelist() if name.endswith(".hyper"))
         assert archive.read(bundled) == path.read_bytes()
     assert not editor.root.xpath(".//relation[@type='join']")
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"operator": ">="},
+        {"operator": None},
+        {"op": "<"},
+        {"cardinality": "many-to-one"},
+        {"join_type": "left"},
+        {"keys": [{"left": "Segment", "right": "Segment", "op": ">"}]},
+        {"keys": [["Month", "Month", ">="]]},
+        {"keys": [["Month", ["Month"]]]},
+        {"keys": "xx"},
+        {"keys": {}},
+    ],
+)
+def test_unknown_relationship_options_fail_before_mutation(inspected, extra):
+    editor = TWBEditor("")
+    original = etree.tostring(editor.root)
+    with pytest.raises(ValueError):
+        editor.set_hyper_connection(
+            "synthetic.hyper",
+            tables=TABLES,
+            relationships=[{**RELATIONSHIPS[0], **extra}],
+        )
+    assert etree.tostring(editor.root) == original
+
+
+def test_explicit_equality_is_accepted(inspected):
+    editor = TWBEditor("")
+    editor.set_hyper_connection(
+        "synthetic.hyper",
+        tables=TABLES,
+        relationships=[{**RELATIONSHIPS[0], "operator": "="}],
+    )
+    assert len(editor.root.xpath(".//relationship/expression/expression[@op='=']")) == 3
+
+
+def test_unknown_logical_table_options_are_rejected(inspected):
+    editor = TWBEditor("")
+    with pytest.raises(ValueError, match="logical table options"):
+        editor.set_hyper_connection(
+            "synthetic.hyper",
+            tables=[{**TABLES[0], "join": "left"}, TABLES[1]],
+            relationships=RELATIONSHIPS,
+        )

@@ -94,6 +94,9 @@ class FlexNode:
         self.fit = d.get("fit")
 
         self.worksheet = d.get("worksheet")
+        if self.type == "currpage":
+            self.page_worksheets = d.get("worksheets")
+            self.page_loop = d.get("loop", False)
         self.field = d.get("field")
         self.mode = d.get("mode", "")
         self.pane_index = d.get("pane_index")
@@ -293,6 +296,15 @@ def render_flex_node(
         _render_set_control(node, zone, context)
     elif node.type == "paramctrl":
         _render_paramctrl(node, zone, context)
+    elif node.type == "currpage":
+        primary, *others = node.page_worksheets
+        zone.set("type-v2", "currpage")
+        zone.set("name", primary)
+        zone.set("count", str(len(others)))
+        zone.set("synchronized", str(int(bool(others))))
+        zone.set("looped", str(int(node.page_loop)))
+        for index, worksheet in enumerate(others, start=1):
+            zone.set(f"name{index}", worksheet)
     elif node.type in ("color", "size"):
         _render_color(node, zone, context)
     elif node.type == "navigation_button":
@@ -624,6 +636,69 @@ def _set_control_binding(node: FlexNode, editor) -> tuple[str, str]:
     if deps is None:
         raise ValueError("set_control worksheet must use the set datasource")
     return f"[{ds_name}].{matches[0].get('name')}", node.mode or "dropdown"
+
+
+_PARAMETER_MODES = frozenset({
+    "", "compact", "slider", "type_in", "typein", "datetime", "list", "dropdown",
+})
+
+
+def validate_dashboard_controls(layout: dict[str, Any], parameters: dict) -> None:
+    """Check parameter and text references before replacing a dashboard."""
+    nodes = [layout]
+    for node in nodes:
+        nodes.extend(node.get("children", []))
+        if node.get("type") == "paramctrl":
+            name = node.get("parameter") or node.get("param")
+            if not isinstance(name, str) or name not in parameters:
+                raise ValueError(f"Unknown parameter control: {name!r}")
+            mode = node.get("mode", "")
+            if not isinstance(mode, str) or mode not in _PARAMETER_MODES:
+                raise ValueError(f"Unsupported parameter control mode: {mode!r}")
+        if node.get("type") == "text":
+            for run in node.get("runs", []):
+                if not isinstance(run, dict) or "field" in run:
+                    raise ValueError("Use set_worksheet_rich_title for a field bound to a worksheet")
+                if "parameter" in run:
+                    parameter = run["parameter"]
+                    if not isinstance(parameter, str) or parameter not in parameters:
+                        raise ValueError(f"Unknown text run parameter: {parameter}")
+                    if run.get("text"):
+                        raise ValueError("A text run accepts text or parameter, not both")
+
+
+def validate_page_controls(layout: dict[str, Any], editor) -> dict[str, int]:
+    """Validate dashboard Pages bindings and collect requested initial pages."""
+    initial_pages = {}
+    nodes = [layout]
+    for node in nodes:
+        nodes.extend(node.get("children", []))
+    dashboard_sheets = {node.get("name") for node in nodes if node["type"] == "worksheet"}
+    for node in nodes:
+        if node["type"] != "currpage":
+            continue
+        worksheets = node.get("worksheets")
+        if (not isinstance(worksheets, list) or not worksheets
+                or any(not isinstance(name, str) or not name.strip() for name in worksheets)):
+            raise ValueError("currpage worksheets must be a nonempty list of worksheet names")
+        if len(set(worksheets)) != len(worksheets) or not set(worksheets) <= dashboard_sheets:
+            raise ValueError("currpage worksheets must be distinct worksheets in the dashboard layout")
+        if not isinstance(node.get("loop", False), bool):
+            raise ValueError("currpage loop must be boolean")
+        shelves = [
+            tuple(editor._find_worksheet(name).xpath("./table/pages/column/text()"))
+            for name in worksheets
+        ]
+        if not shelves[0] or any(shelf != shelves[0] for shelf in shelves[1:]):
+            raise ValueError("currpage worksheets must share the same nonempty Pages shelf")
+        if "initial_page" in node:
+            initial = node["initial_page"]
+            if type(initial) is not int:
+                raise ValueError("currpage initial_page must be an integer")
+            for name in worksheets:
+                if initial_pages.setdefault(name, initial) != initial:
+                    raise ValueError(f"Conflicting initial pages for worksheet '{name}'")
+    return initial_pages
 
 
 def validate_set_controls(layout: dict[str, Any], editor) -> None:

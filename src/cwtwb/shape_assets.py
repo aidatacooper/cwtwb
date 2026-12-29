@@ -11,7 +11,7 @@ from lxml import etree
 
 
 def set_shape_palette(
-    editor, field: str, shapes: dict[str, str], palette: str = "Custom"
+    editor, field: str, shapes: dict[str, str], palette: str = "Custom", *, null_shape: str | None = None
 ) -> str:
     """Map categories or measures to built-in symbols and embedded PNG files."""
     if (
@@ -20,7 +20,7 @@ def set_shape_palette(
         or any(c in palette for c in "/\\")
     ):
         raise ValueError("palette must be a nonempty name without path separators")
-    if not isinstance(shapes, dict) or not shapes:
+    if not isinstance(shapes, dict) or (not shapes and null_shape is None):
         raise ValueError("shapes must be a nonempty category-to-PNG-path dictionary")
     from .native_encodings import _instance, _instance_element
     registry = copy.deepcopy(editor.field_registry)
@@ -32,10 +32,17 @@ def set_shape_palette(
         raise ValueError("Shape palettes require categorical dimension fields")
     assets = {}
     mappings = []
-    for value, filename in shapes.items():
-        if not isinstance(value, str) or not isinstance(filename, str):
-            raise TypeError("Shape category keys and file paths must be strings")
+    entries = list(shapes.items())
+    if null_shape is not None:
         if measure_mode:
+            raise ValueError("Measure Names cannot contain a null member")
+        entries.append((None, null_shape))
+    for pos, (value, filename) in enumerate(entries):
+        if (pos < len(shapes) and not isinstance(value, str)) or not isinstance(filename, str):
+            raise TypeError("Shape category keys and file paths must be strings")
+        if pos == len(shapes):
+            bucket = "%null%"
+        elif measure_mode:
             try:
                 measure = _instance(registry, value)
             except KeyError as exc:
@@ -104,8 +111,10 @@ def set_shape_palette(
             etree.SubElement(embedded, "shape", name=name).text = base64.b64encode(
                 data
             ).decode("ascii")
+    if not measure_mode:
+        members[field_name] = registry.parse_expression(field)
     for ci in members.values():
-        if datasource.find(f"column-instance[@name='{ci.instance_name}']") is None:
+        if not datasource.xpath("./column-instance[@name=$name]", name=ci.instance_name):
             anchor = next((datasource.find(tag) for tag in
                            ("group", "layout", "style", "semantic-values", "date-options", "object-graph")
                            if datasource.find(tag) is not None), None)
@@ -143,7 +152,6 @@ def set_shape_palette(
         "encoding",
         attr="shape",
         field=field_name,
-        palette=palette,
         type="shape",
     )
     for value, name in mappings:

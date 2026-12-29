@@ -35,7 +35,21 @@ def _apply_connection(editor, connection: dict[str, Any] | None) -> list[str]:
         return [editor.set_excel_connection(connection["path"], sheet_name=connection.get("sheet", ""), fields=connection.get("fields"))]
     if kind == "csv":
         return [editor.set_csv_connection(connection["path"], delimiter=connection.get("delimiter", ""), charset=connection.get("charset", "utf-8-sig"), fields=connection.get("fields"))]
+    if kind == "hyper_join":
+        options = {k: v for k, v in connection.items() if k not in ("type", "path")}
+        unknown = set(options) - {
+            "left", "right", "conditions", "join_type",
+            "left_alias", "right_alias", "field_overrides",
+        }
+        if unknown:
+            raise ValueError(f"Unsupported Hyper join options: {sorted(unknown)}")
+        return [editor.set_hyper_join_connection(connection["path"], **options)]
     if kind == "hyper":
+        unknown = set(connection) - {
+            "type", "path", "table", "tables", "relationships", "field_overrides",
+        }
+        if unknown:
+            raise ValueError(f"Unsupported Hyper connection options: {sorted(unknown)}")
         return [
             editor.set_hyper_connection(
                 connection["path"],
@@ -64,6 +78,8 @@ def _apply_field_properties(editor, spec: dict[str, Any]) -> list[str]:
     for item in _as_list(spec.get("field_properties")):
         if "fiscal_year_start" in item:
             messages.append(editor.set_field_fiscal_year_start(item["field"], item["fiscal_year_start"]))
+        if "image_role" in item:
+            messages.append(editor.set_field_image_role(item["field"], item["image_role"]))
     for item in _as_list(spec.get("shape_palettes")):
         messages.append(editor.set_shape_palette(**item))
     for item in _as_list(spec.get("compound_color_palettes")):
@@ -186,10 +202,18 @@ def _apply_worksheets(editor, spec: dict[str, Any]) -> list[str]:
             messages.append(editor.configure_worksheet_domain_range(name, item["domain_range"]))
         if item.get("subtotals"):
             messages.append(editor.configure_subtotals(name, **item["subtotals"]))
+        for sort in _as_list(item.get("manual_sorts")):
+            messages.append(editor.set_manual_sort(name, **sort))
+        if "total_position" in item:
+            messages.append(editor.set_total_position(name, **item["total_position"]))
         for blend in _as_list(item.get("blends")):
             messages.append(editor.configure_datasource_blend(name, **blend))
         for label in _as_list(item.get("custom_labels")):
             messages.append(editor.configure_custom_label(name, **label))
+        if "title_runs" in item:
+            messages.append(editor.set_worksheet_rich_title(name, item["title_runs"]))
+        if "viz_extension" in item:
+            messages.append(editor.add_worksheet_extension(name, **item["viz_extension"]))
         for band in _as_list(item.get("reference_bands")):
             messages.append(editor.add_reference_band(name, **band))
         for band in _as_list(item.get("percentage_bands")):
@@ -218,6 +242,8 @@ def _apply_dashboards(editor, spec: dict[str, Any]) -> list[str]:
         )
         for action in _as_list(item.get("actions")):
             messages.append(editor.add_dashboard_action(dashboard_name=item["name"], **action))
+        for viewport in _as_list(item.get("map_viewports")):
+            messages.append(editor.bind_map_viewport_parameter(item["name"], **viewport))
         for extension in _as_list(item.get("extensions")):
             messages.append(editor.add_dashboard_extension(item["name"], **extension))
         for initial in _as_list(item.get("filter_action_initializations")):
@@ -261,6 +287,8 @@ def run(args: Any) -> int:
         editor.clear_worksheets()
         messages.append("Cleared worksheets")
     messages.extend(_apply_connection(editor, spec.get("connection")))
+    if spec.get("parameter_fields"):
+        messages.extend(_apply_calculated_fields(editor, {"calculated_fields": spec["parameter_fields"]}))
     messages.extend(_apply_parameters(editor, spec))
     messages.extend(_apply_calculated_fields(editor, spec))
     messages.extend(_apply_sets(editor, spec))
