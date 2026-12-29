@@ -20,8 +20,8 @@ orders = Path("orders.csv").resolve()
 orders.write_text("Item,Note,Units\nA,First,6\nB,Second,9\n", encoding="utf-8")
 
 book = TWBEditor("")
-book.clear_worksheets()
 book.set_csv_connection(str(orders))
+book.clear_worksheets()
 book.add_worksheet("Orders")
 book.configure_chart("Orders", mark_type="Bar", rows=["Item"],
                      columns=["SUM(Units)"], tooltip=["Note"])
@@ -30,7 +30,7 @@ book.set_worksheet_caption("Orders", "Units by item")
 book.save("orders.twb")
 ```
 
-Open the **Orders** worksheet in Tableau Desktop. Expect A = 6 and B = 9. Hover over A to check for **Order: First**. The TWB references the CSV by absolute path. If you move the files, reconnect the CSV. Local schema checks cannot confirm a rendered tooltip.
+Open the **Orders** worksheet in Tableau Desktop. Expect A = 6 and B = 9. Hover over A to check for **Order: First**. The TWB references the CSV by absolute path. Reconnect the CSV if you move it. Local schema checks cannot confirm a rendered tooltip.
 
 ### Native workbook controls
 
@@ -222,7 +222,7 @@ After saving a workbook, prefer `validate_workbook_api` for Tableau Cloud/Server
 **Setup:**
 
 ```bash
-pip install "cwtwb[validate]"
+python -m pip install "cwtwb[validate]==0.29.0a5"
 cp .env.example .env  # Fill in your Tableau Cloud PAT credentials
 ```
 
@@ -305,7 +305,7 @@ Those commands are not part of cwtwb, and most user machines do not have an `mcp
 
 Recommended diagnostic order:
 
-1. Confirm the server starts: `uvx cwtwb` or `uvx --from cwtwb cwtwb-mcp`
+1. Check the version with `uvx --from cwtwb==0.29.0a5 cwtwb --version`. Start the server using the [client configuration](../README.md#mcp-setup). For stable, substitute `0.28.0`.
 2. Confirm the MCP client config points to the same command
 3. Fully restart the client so it reloads the tool surface
 4. Ask the client to list available MCP tools/resources from its own MCP UI or tool interface
@@ -555,7 +555,12 @@ For compatibility with older MCP prompts and generated JSON files, `add_dashboar
 
 ### Hyper-Backed Example
 
-The `examples/hyper_and_new_charts.py` example uses the `Sample - EU Superstore.hyper` extract bundled directly in the package (`src/cwtwb/references/`) and resolves the physical `Orders_*` table via Tableau Hyper API before switching the workbook connection. No repository clone is needed — install with `pip install "cwtwb[examples]"` and run directly.
+Run the [Hyper example](../examples/scripts/demo_hyper_and_new_charts.py) from the repository root. It uses Tableau Hyper API to find the physical `Orders_*` table in the bundled `Sample - EU Superstore.hyper` extract.
+
+```bash
+python -m pip install "cwtwb[examples]==0.29.0a5"
+python examples/scripts/demo_hyper_and_new_charts.py
+```
 
 ## Workbook Migration
 
