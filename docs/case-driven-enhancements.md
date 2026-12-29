@@ -1099,3 +1099,19 @@ explicit measure shelf is preserved and merged rather than replaced. Synthetic
 regressions cover the two-measure Bar shape, the dimension-free shelf choice,
 the virtual color reference, the absence of a physical Measure Names column, and
 the unchanged Multiple Values guard for unsupported marks.
+
+## Independent bounds for a diverging scale
+
+When positive and negative changes differ in magnitude, set `symmetric` to
+`False` to let each side use its own range. Set it to `True` for equal spans
+around the center. Omitting the option leaves the choice to Tableau.
+
+```python
+editor.configure_worksheet_style(
+    "Change",
+    color_style={
+        "field": "SUM(Delta)", "palette": "red_green_10_0",
+        "center": 0, "symmetric": False,
+    },
+)
+```
