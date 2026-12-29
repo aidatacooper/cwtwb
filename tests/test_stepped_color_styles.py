@@ -58,3 +58,22 @@ def test_explicit_symmetry_round_trips_and_is_optional(symmetric):
     e.configure_worksheet_style("Plot", color_style=style)
     updated, = e.root.findall(path)
     assert "symmetric" not in updated.attrib
+
+
+def test_diverging_palette_type_is_on_palette_only():
+    e = TWBEditor("")
+    e.add_calculated_field("Delta", "1.0")
+    e.add_worksheet("Plot")
+    e.configure_chart("Plot", mark_type="Square", color="SUM(Delta)")
+    path = "worksheets/worksheet/table/style/style-rule/encoding[@attr='color']"
+    style = {"field": "SUM(Delta)", "colors": ["#cc4444", "#ffffff", "#112233"]}
+    for kind in ["ordered-diverging", "ordered-sequential", None]:
+        opts = {"palette_type": kind} if kind else {}
+        e.configure_worksheet_style("Plot", color_style={**style, **opts})
+        encoding, = e.root.findall(path)
+        assert encoding.find("color-palette").get("type") == (kind or "ordered-sequential")
+        assert "palette-type" not in encoding.attrib
+    for invalid in [dict(style, palette_type="unknown"),
+                    {"field": "SUM(Delta)", "palette": "named", "palette_type": "ordered-diverging"}]:
+        with pytest.raises(ValueError, match="palette_type"):
+            e.configure_worksheet_style("Plot", color_style=invalid)

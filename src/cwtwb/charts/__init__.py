@@ -278,8 +278,8 @@ class ChartsMixin:
             table_calc_context=table_calc_context,
         )
 
-    def _set_parameter_axis_title(self, worksheet, reference, parameter, scope, duplicate_index):
-        """Bind an axis title to a parameter using Tableau's expression graph."""
+    def _set_parameter_axis_binding(self, worksheet, reference, parameter, scope, duplicate_index, *, extent=None):
+        """Bind an axis title or extent to a parameter using Tableau's expression graph."""
         from lxml import etree
         from uuid import uuid4
         guid = lambda: str(uuid4())
@@ -287,7 +287,8 @@ class ChartsMixin:
         if manifest is None:
             manifest = etree.Element("document-format-change-manifest")
             self.root.insert(0, manifest)
-        for feature in ("DatagraphCoreV1", "DatagraphNodeAxisTitle", "DatagraphNodeSingleValueFieldV1"):
+        feature_name = "DynamicAxisRange" if extent else "DatagraphNodeAxisTitle"
+        for feature in ("DatagraphCoreV1", feature_name, "DatagraphNodeSingleValueFieldV1"):
             if manifest.find(feature) is None:
                 etree.SubElement(manifest, feature)
         datagraph = self.root.find("datagraph")
@@ -303,16 +304,22 @@ class ChartsMixin:
         nodes, edges = graph.find("nodes"), graph.find("edges")
         sheet_id = worksheet.find("simple-id").get("uuid")
         orientation = "horizontal" if scope == "cols" else "vertical"
-        axis = next((node for node in nodes.findall("axis-title-node") if node.get("sheet-identifier") == sheet_id and node.get("fieldname") == reference and node.get("orientation") == orientation and node.get("duplicate-index") == str(duplicate_index)), None)
+        tag, input_attribute = ("axis-extent-node", "extent-input-guid") if extent else ("axis-title-node", "title-input-guid")
+        attributes = {"sheet-identifier": sheet_id, "fieldname": reference,
+                      "orientation": orientation, "duplicate-index": str(duplicate_index)}
+        if extent:
+            attributes["axis-extent"] = extent
+        axis = next((node for node in nodes.findall(tag)
+                     if all(node.get(key) == value for key, value in attributes.items())), None)
         if axis is None:
-            axis = etree.SubElement(nodes, "axis-title-node", {"duplicate-index": str(duplicate_index), "fieldname": reference, "node-guid": guid(), "orientation": orientation, "sheet-identifier": sheet_id, "title-input-guid": guid()})
-        previous = next((edge for edge in edges.findall("edge") if edge.get("to") == axis.get("title-input-guid")), None)
+            axis = etree.SubElement(nodes, tag, {**attributes, "node-guid": guid(), input_attribute: guid()})
+        previous = next((edge for edge in edges.findall("edge") if edge.get("to") == axis.get(input_attribute)), None)
         source = next((node for node in nodes.findall("single-value-field-node") if previous is not None and node.get("value-output-guid") == previous.get("from")), None)
         if source is None:
             source = etree.SubElement(nodes, "single-value-field-node", {"fieldname-input-guid": guid(), "node-guid": guid(), "value-output-guid": guid()})
         source.set("fieldname", f"[Parameters].{self._parameters[parameter]['internal_name']}")
         if previous is None:
-            etree.SubElement(edges, "edge", {"from": source.get("value-output-guid"), "to": axis.get("title-input-guid")})
+            etree.SubElement(edges, "edge", {"from": source.get("value-output-guid"), "to": axis.get(input_attribute)})
         subgraph = graph.find("properties/default-execution-subgraph-guid").get("value")
         pairs = graph.find("node-execution-subgraphs")
         for node in (axis, source):
@@ -359,6 +366,10 @@ class ChartsMixin:
         animation_duration: Optional[float] = None,
     ) -> str:
         """Apply worksheet-level styling after chart configuration.
+
+        Bind either end of a fixed quantitative axis to numeric parameters
+        via min_parameter and max_parameter in axis_style["encodings"].
+        Keep ordered numeric min and max values as fallback bounds.
 
         Set map_style["declare_vector_style"] to False to preserve the
         workbook's map feature declarations when setting layer visibility
@@ -457,6 +468,8 @@ class ChartsMixin:
 
         # Resolve axis_style per_field references
         resolved_axis_style = None
+        dynamic_axis_extents = []
+        extent_keys = {"min_parameter": "start", "max_parameter": "end"}
         if axis_style:
             resolved_axis_style = {k: v for k, v in axis_style.items() if k not in ("per_field", "encodings")}
             if "encodings" in axis_style:
@@ -466,8 +479,30 @@ class ChartsMixin:
                 resolved_axis_style["encodings"] = []
                 for encoding in encodings:
                     ci = style_instance(encoding["field"])
-                    resolved = {key.replace("_", "-"): str(value).lower() if isinstance(value, bool) else str(value) for key, value in encoding.items() if key != "field"}
+                    resolved = {key.replace("_", "-"): str(value).lower() if isinstance(value, bool) else str(value)
+                                for key, value in encoding.items() if key != "field" and key not in extent_keys}
                     resolved["field"] = style_reference(ci)
+                    if extent_keys.keys() & encoding.keys():
+                        from math import isfinite
+
+                        scope = resolved.get("scope")
+                        if scope not in ("rows", "cols") or ci.ci_type != "quantitative":
+                            raise ValueError("Dynamic axis extents require a quantitative rows or cols axis")
+                        try:
+                            bounds = [float(resolved[key]) for key in ("min", "max")]
+                        except (KeyError, ValueError):
+                            raise ValueError("Dynamic axis extents require numeric fallback min and max") from None
+                        if resolved.get("range-type") != "fixed" or not all(map(isfinite, bounds)) or bounds[0] >= bounds[1]:
+                            raise ValueError("Dynamic axis extents require an ordered finite fixed fallback range")
+                        duplicate_index = resolved.setdefault("class", "0")
+                        for key, extent in extent_keys.items():
+                            if key not in encoding:
+                                continue
+                            parameter = encoding[key]
+                            info = self._parameters.get(parameter) if isinstance(parameter, str) else None
+                            if info is None or info["datatype"] not in ("integer", "real"):
+                                raise ValueError(f"{key} must name a numeric workbook parameter: {parameter!r}")
+                            dynamic_axis_extents.append((resolved["field"], parameter, scope, duplicate_index, extent))
                     resolved_axis_style["encodings"].append(resolved)
             if "per_field" in axis_style:
                 resolved_per_field = []
@@ -547,7 +582,9 @@ class ChartsMixin:
             animation_duration=animation_duration,
         )
         for specification, reference in dynamic_axis_titles:
-            self._set_parameter_axis_title(ws, reference, specification["title_parameter"], specification.get("scope", "cols"), specification.get("class", "0"))
+            self._set_parameter_axis_binding(ws, reference, specification["title_parameter"], specification.get("scope", "cols"), specification.get("class", "0"))
+        for reference, parameter, scope, duplicate_index, extent in dynamic_axis_extents:
+            self._set_parameter_axis_binding(ws, reference, parameter, scope, duplicate_index, extent=extent)
         if gridline_style:
             if not isinstance(gridline_style, dict) or set(gridline_style) - {"rows", "cols"}:
                 raise ValueError("gridline_style requires rows/cols format dictionaries")
@@ -587,7 +624,7 @@ class ChartsMixin:
         if color_style:
             if not isinstance(color_style, dict) or not color_style.get("field") or not (color_style.get("palette") or color_style.get("colors")):
                 raise ValueError("color_style requires field and either palette or colors")
-            allowed = {"field", "palette", "colors", "center", "min", "max", "include_totals", "include-totals", "reverse", "symmetric", "num_steps", "num-steps"}
+            allowed = {"field", "palette", "colors", "center", "min", "max", "include_totals", "include-totals", "reverse", "symmetric", "palette_type", "num_steps", "num-steps"}
             if set(color_style) - allowed:
                 raise ValueError("Unsupported continuous color style setting")
             for flag in ("reverse", "symmetric"):
@@ -601,9 +638,14 @@ class ChartsMixin:
             from lxml import etree
             attributes = {"attr": "color", "type": "interpolated", "field": style_reference(self.field_registry.parse_expression(color_style["field"]))}
             for key, value in color_style.items():
-                if key not in {"field", "colors"}:
+                if key not in {"field", "colors", "palette_type"}:
                     attributes[key.replace("_", "-")] = str(value).lower() if isinstance(value, bool) else str(value)
             colors = color_style.get("colors")
+            palette_type = color_style.get("palette_type", "ordered-sequential")
+            if "palette_type" in color_style and (
+                colors is None or palette_type not in ("ordered-sequential", "ordered-diverging")
+            ):
+                raise ValueError("palette_type requires custom colors and an ordered-sequential or ordered-diverging scale")
             if colors is not None:
                 import re
                 if color_style.get("palette") or not isinstance(colors, list) or len(colors) < 2 or any(not isinstance(c, str) or re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", c) is None for c in colors):
@@ -618,7 +660,7 @@ class ChartsMixin:
                     rule.remove(old)
             encoding = etree.SubElement(rule, "encoding", attributes)
             if colors is not None:
-                palette = etree.SubElement(encoding, "color-palette", custom="true", name="", type="ordered-sequential")
+                palette = etree.SubElement(encoding, "color-palette", custom="true", name="", type=palette_type)
                 for color in colors:
                     etree.SubElement(palette, "color").text = color
         if map_style:

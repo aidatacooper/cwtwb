@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Workbook authoring
 
+- Save dashboard mark selections, embed image/PDF/PowerPoint export buttons and collect geometry into a spatial parameter.
+- Declare an ordered diverging palette for custom colors with `palette_type`.
+- Control either endpoint of a quantitative axis with a numeric parameter.
 - Set `color_style["symmetric"]` to control whether a diverging color scale extends equally on both sides of its center.
 - Bind a map viewport to a spatial parameter, declare worksheet Viz Extensions, render URL image roles and share a Pages control.
 - Customize phone labels, mark animations, missing-value symbols, worksheet titles and layer-specific tooltips.

@@ -407,6 +407,18 @@ def set_manual_sort(
 
 
 @server.tool()
+def set_dashboard_mark_selection(
+    dashboard_name: str, worksheet_name: str, x_fields: list[str], y_fields: list[str],
+    columns: list[str], values: list[list],
+) -> str:
+    """Select initial marks by shelf expressions, bound columns and ordered scalar rows."""
+    return get_editor().set_dashboard_mark_selection(
+        dashboard_name, worksheet_name, x_fields=x_fields, y_fields=y_fields,
+        columns=columns, values=values,
+    )
+
+
+@server.tool()
 def set_total_position(
     worksheet_name: str, rows: str | None = None, columns: str | None = None
 ) -> str:
@@ -933,6 +945,11 @@ def configure_worksheet_style(
     animation_duration: float | None = None,
 ) -> str:
     """Apply worksheet styling including animation state and duration in seconds.
+
+    axis_style encodings can bind min_parameter and max_parameter to numeric
+    parameters. Use scope rows or cols and a fixed range with min and max.
+    color_style accepts a boolean symmetric and, for custom colors,
+    palette_type ordered-sequential or ordered-diverging.
 
     map_style accepts map_style, washout, layers and declare_vector_style.
     Set declare_vector_style to false to preserve the workbook's existing

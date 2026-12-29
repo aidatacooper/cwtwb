@@ -113,3 +113,26 @@ Place calculated fields required by parameters in `parameter_fields`. Ordinary `
 ## Verification
 
 Run `python -m pytest tests/test_parameter_and_table_controls.py` for synthetic builds and saved-workbook schema checks. Runtime checks require Tableau. Reopen a workbook after adding a later source date and verify the choices and selected date. Review a week spanning New Year, check total placement, and test selecting and clearing a region against rows with and without region values.
+
+## Set the visible range of a quantitative axis
+
+Use a parameter action to change the bounds when a user selects a mark.
+The bounds can also come from parameter controls. Specify a finite, ordered
+fixed range as a fallback and supply one or both parameter names.
+
+```python
+e.add_parameter("Lower limit", "real", "0")
+e.add_parameter("Upper limit", "real", "100")
+e.add_worksheet("Detail")
+e.configure_chart("Detail", columns=["SUM(Sales)"], rows=["SUM(Profit)"])
+e.configure_worksheet_style("Detail", axis_style={"encodings": [{
+    "field": "SUM(Sales)", "scope": "cols", "range_type": "fixed",
+    "min": 0, "max": 100,
+    "min_parameter": "Lower limit", "max_parameter": "Upper limit",
+}]})
+```
+
+Use `rows` for a vertical axis. Numeric parameters can be integers or reals.
+Reassigning the same endpoint replaces its binding. Axis titles can use a
+separate parameter. The worksheet styling command and MCP tool accept the
+same dictionary.

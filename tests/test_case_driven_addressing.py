@@ -337,6 +337,51 @@ def test_parameter_axis_title_mcp_graph_binding_and_idempotence(editor, monkeypa
         editor.configure_worksheet_style("Dynamic Axis", axis_style={"per_field": [{"field": "SUM(Sales)", "title_parameter": "Missing"}]})
 
 
+def test_parameter_axis_extent_mcp_graph_binding_and_idempotence(editor, monkeypatch, tmp_path):
+    from cwtwb.validator import load_workbook_root, validate_against_schema
+
+    editor.add_parameter("Start", "real", "10")
+    editor.add_parameter("End", "integer", "30")
+    editor.add_parameter("Revised Start", "real", "15")
+    editor.add_parameter("Title", "string", "Sales")
+    editor.add_worksheet("Dynamic Range")
+    editor.configure_chart("Dynamic Range", columns=["SUM(Sales)"], rows=["SUM(Profit)"])
+    monkeypatch.setattr(tools_workbook, "get_editor", lambda: editor)
+    axis = {"field": "SUM(Sales)", "scope": "cols", "range_type": "fixed", "min": 0, "max": 100,
+            "min_parameter": "Start", "max_parameter": "End"}
+    title = {"field": "SUM(Sales)", "scope": "cols", "title_parameter": "Title"}
+    tools_workbook.configure_worksheet_style("Dynamic Range", axis_style={"encodings": [axis], "per_field": [title]})
+    axis["min_parameter"] = "Revised Start"
+    tools_workbook.configure_worksheet_style("Dynamic Range", axis_style={"encodings": [axis]})
+    with pytest.raises(ValueError, match="numeric workbook parameter"):
+        editor.configure_worksheet_style("Dynamic Range", axis_style={"encodings": [dict(axis, min_parameter="Title")]})
+    path = tmp_path / "dynamic-range.twb"
+    editor.save(path, validate=False)
+    root = load_workbook_root(path)
+    schema = validate_against_schema(root)
+    assert schema.schema_available and not schema.errors
+    assert root.find("document-format-change-manifest/DynamicAxisRange") is not None
+    sheet = root.find("worksheets/worksheet[@name='Dynamic Range']")
+    encoding, = sheet.xpath('./table/style/style-rule[@element="axis"]/encoding')
+    assert (encoding.get("min"), encoding.get("max")) == ("0", "100")
+    assert encoding.get("min-parameter") is encoding.get("max-parameter") is None
+    graph = root.find("datagraph/graph")
+    assert len(graph.findall("nodes/axis-title-node")) == 1
+    assert len(graph.findall("edges/edge")) == 3
+    sources = {node.get("value-output-guid"): node.get("fieldname") for node in graph.findall("nodes/single-value-field-node")}
+    edges = {edge.get("to"): edge.get("from") for edge in graph.findall("edges/edge")}
+    bounds = graph.findall("nodes/axis-extent-node")
+    assert len(bounds) == 2
+    assert {node.get("axis-extent"): sources[edges[node.get("extent-input-guid")]] for node in bounds} == {
+        side: "[Parameters]." + editor._parameters[parameter]["internal_name"]
+        for side, parameter in (("start", "Revised Start"), ("end", "End"))
+    }
+    for node in bounds:
+        assert node.get("sheet-identifier") == sheet.find("simple-id").get("uuid")
+        assert node.get("fieldname") == encoding.get("field")
+        assert node.get("orientation") == "horizontal"
+
+
 def test_navigation_button_enables_text_and_action_features_once(editor):
     editor.add_dashboard("Target")
     for name in ["First", "Second"]:
@@ -396,3 +441,18 @@ def test_navigation_targets_window_uuid_not_dashboard_uuid(editor):
     action = editor.root.find("dashboards/dashboard[@name='Origin']/zones/zone/button").get("action")
     assert action == 'tabdoc:goto-sheet window-id="{WINDOW-IDENTITY}"'
     assert "DASHBOARD-IDENTITY" not in action
+
+
+@pytest.mark.parametrize("override", [
+    {"min": "nan"}, {"max": float("inf")}, {"min": 5, "max": 5},
+    {"range_type": "automatic"}, {"scope": "pane"}, {"min_parameter": "Absent"},
+])
+def test_invalid_dynamic_extent_has_no_graph_side_effects(editor, override):
+    editor.add_parameter("Bound", "integer", "0")
+    editor.add_worksheet("Range")
+    editor.configure_chart("Range", rows=["SUM(Sales)"])
+    axis = {"field": "SUM(Sales)", "scope": "rows", "range_type": "fixed",
+            "min": 0, "max": 100, "min_parameter": "Bound", **override}
+    with pytest.raises(ValueError):
+        editor.configure_worksheet_style("Range", axis_style={"encodings": [axis]})
+    assert editor.root.find(".//axis-extent-node") is None
