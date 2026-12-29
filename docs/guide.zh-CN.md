@@ -20,8 +20,8 @@ orders = Path("orders.csv").resolve()
 orders.write_text("Item,Note,Units\nA,First,6\nB,Second,9\n", encoding="utf-8")
 
 book = TWBEditor("")
-book.clear_worksheets()
 book.set_csv_connection(str(orders))
+book.clear_worksheets()
 book.add_worksheet("Orders")
 book.configure_chart("Orders", mark_type="Bar", rows=["Item"],
                      columns=["SUM(Units)"], tooltip=["Note"])
@@ -30,7 +30,7 @@ book.set_worksheet_caption("Orders", "Units by item")
 book.save("orders.twb")
 ```
 
-在 Tableau Desktop 打开 **Orders** 工作表，预期 A 为 6、B 为 9。悬停 A 检查是否显示 **Order: First**。TWB 通过绝对路径引用 CSV，移动文件后需要重新连接。实际提示效果要在 Tableau 中确认。
+在 Tableau Desktop 打开 **Orders** 工作表，预期 A 为 6、B 为 9。悬停 A 检查是否显示 **Order: First**。TWB 通过绝对路径引用 CSV，移动 CSV 后需要重新连接。实际提示效果要在 Tableau 中确认。
 
 ### 原生工作簿控件
 
@@ -154,7 +154,7 @@ editor.save("output/kpi_profit_clone.twb")
 **设置：**
 
 ```bash
-pip install "cwtwb[validate]"
+python -m pip install "cwtwb[validate]==0.29.0a5"
 cp .env.example .env  # Fill in your Tableau Cloud PAT credentials
 ```
 
@@ -234,7 +234,7 @@ gh api /orgs/.../mcp/servers/cwtwb/tools
 
 推荐排查顺序：
 
-1. 确认 server 能启动：`uvx cwtwb` 或 `uvx --from cwtwb cwtwb-mcp`
+1. 运行 `uvx --from cwtwb==0.29.0a5 cwtwb --version` 核对版本。按[客户端配置](../README.zh-CN.md#mcp-配置)启动服务。使用稳定版时，将版本换成 `0.28.0`。
 2. 确认 MCP 客户端配置指向同一个命令
 3. 完全重启客户端，让它重新加载工具表面
 4. 通过客户端自己的 MCP UI 或工具接口查看可用 tools/resources
@@ -468,7 +468,12 @@ validate_workbook(file_path="out.twb")
 
 ### Hyper-backed Example
 
-`examples/hyper_and_new_charts.py` 使用包内置 `Sample - EU Superstore.hyper` extract，并通过 Tableau Hyper API 解析物理 `Orders_*` table 后切换 workbook 连接。无需 clone 仓库，安装 `pip install "cwtwb[examples]"` 后即可运行。
+在仓库根目录运行 [Hyper 示例](../examples/scripts/demo_hyper_and_new_charts.py)。它使用随包分发的 `Sample - EU Superstore.hyper`，通过 Tableau Hyper API 查找 `Orders_*` 物理表。
+
+```bash
+python -m pip install "cwtwb[examples]==0.29.0a5"
+python examples/scripts/demo_hyper_and_new_charts.py
+```
 
 ## Workbook Migration
 
