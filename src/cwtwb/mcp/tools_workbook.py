@@ -34,7 +34,7 @@ TOOL INVENTORY
   add_dashboard      — create a dashboard from a list of worksheet names
   add_dashboard_action — wire filter/highlight interactions between sheets
   set_excel_connection / set_csv_connection — replace the datasource connection with a local tabular file
-  set_mysql_connection / set_tableauserver_connection / set_hyper_connection
+  set_mysql_connection / set_tableauserver_connection / set_hyper_connection / set_hyper_join_connection
                      — replace the datasource connection in the workbook
   save_workbook      — serialize and write the current editor to a .twb/.twbx file
 """
@@ -1062,6 +1062,29 @@ def set_csv_connection(
 
 
 @server.tool()
+def set_hyper_join_connection(
+    filepath: str,
+    left: str,
+    right: str,
+    conditions: list[dict],
+    join_type: str = "inner",
+    left_alias: str | None = None,
+    right_alias: str | None = None,
+    field_overrides: dict[str, dict[str, str]] | None = None,
+) -> str:
+    """Physically join two Extract tables in one Hyper file (inner or left).
+
+    Supply conditions as {left, op, right} field comparisons, ANDed together.
+    Operators: =, <>, >, >=, <, <=. For date fields left_if_null or
+    right_if_null may be "today". Use distinct aliases for self-joins.
+    """
+    return get_editor().set_hyper_join_connection(
+        filepath, left, right, conditions, join_type=join_type,
+        left_alias=left_alias, right_alias=right_alias, field_overrides=field_overrides,
+    )
+
+
+@server.tool()
 def set_hyper_connection(
     filepath: str,
     table_name: str = "Extract",
@@ -1069,7 +1092,7 @@ def set_hyper_connection(
     relationships: list[dict] | None = None,
     field_overrides: dict[str, dict[str, str]] | None = None,
 ) -> str:
-    """Configure Hyper data, with optional physical-field captions and roles."""
+    """Configure Hyper with optional field overrides and equality-only logical relationships."""
 
     editor = get_editor()
     return editor.set_hyper_connection(

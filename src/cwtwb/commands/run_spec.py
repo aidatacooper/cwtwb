@@ -35,7 +35,21 @@ def _apply_connection(editor, connection: dict[str, Any] | None) -> list[str]:
         return [editor.set_excel_connection(connection["path"], sheet_name=connection.get("sheet", ""), fields=connection.get("fields"))]
     if kind == "csv":
         return [editor.set_csv_connection(connection["path"], delimiter=connection.get("delimiter", ""), charset=connection.get("charset", "utf-8-sig"), fields=connection.get("fields"))]
+    if kind == "hyper_join":
+        options = {k: v for k, v in connection.items() if k not in ("type", "path")}
+        unknown = set(options) - {
+            "left", "right", "conditions", "join_type",
+            "left_alias", "right_alias", "field_overrides",
+        }
+        if unknown:
+            raise ValueError(f"Unsupported Hyper join options: {sorted(unknown)}")
+        return [editor.set_hyper_join_connection(connection["path"], **options)]
     if kind == "hyper":
+        unknown = set(connection) - {
+            "type", "path", "table", "tables", "relationships", "field_overrides",
+        }
+        if unknown:
+            raise ValueError(f"Unsupported Hyper connection options: {sorted(unknown)}")
         return [
             editor.set_hyper_connection(
                 connection["path"],

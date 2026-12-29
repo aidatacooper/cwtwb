@@ -4,17 +4,25 @@ from .connections import _inspect_hyper_fields
 
 
 def prepare_logical_tables(filepath, tables, relationships):
-    if not tables or len(tables) < 2 or not relationships:
+    if (
+        not isinstance(tables, (list, tuple))
+        or len(tables) < 2
+        or not isinstance(relationships, (list, tuple))
+        or not relationships
+    ):
         raise ValueError(
             "Logical Hyper relationships require at least two tables and explicit keys"
         )
     prepared = []
     for table in tables:
+        if not isinstance(table, dict) or set(table) - {"name", "table"}:
+            raise ValueError(f"Unsupported logical table options: {table!r}")
         name = table.get("name")
         physical = table.get("table", name)
         if (
             not isinstance(name, str)
             or not name.strip()
+            or name != name.strip()
             or not isinstance(physical, str)
             or not physical.strip()
         ):
@@ -37,16 +45,41 @@ def prepare_logical_tables(filepath, tables, relationships):
     connected = {prepared[0]["name"]}
     edges = []
     for relationship in relationships:
+        if not isinstance(relationship, dict) or set(relationship) - {
+            "left",
+            "right",
+            "keys",
+            "operator",
+        }:
+            raise ValueError(
+                f"Unsupported logical relationship options: {relationship!r}"
+            )
+        if relationship.get("operator", "=") != "=":
+            raise ValueError(
+                "Logical relationships support only '='. Use set_hyper_join_connection for range joins."
+            )
         left, right = relationship.get("left"), relationship.get("right")
         keys = relationship.get("keys")
-        if left not in by_name or right not in by_name or left == right or not keys:
+        if (
+            not isinstance(left, str)
+            or not isinstance(right, str)
+            or left not in by_name
+            or right not in by_name
+            or left == right
+            or not isinstance(keys, (list, tuple))
+            or not keys
+        ):
             raise ValueError(
                 "Relationship endpoints and keys must reference distinct logical tables"
             )
         left_fields = {field["name"]: field for field in by_name[left]["fields"]}
         right_fields = {field["name"]: field for field in by_name[right]["fields"]}
         for key in keys:
-            if not isinstance(key, (list, tuple)) or len(key) != 2:
+            if (
+                not isinstance(key, (list, tuple))
+                or len(key) != 2
+                or not all(isinstance(name, str) and name.strip() for name in key)
+            ):
                 raise ValueError(
                     "Relationship keys must be pairs of physical field names"
                 )
