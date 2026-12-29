@@ -634,7 +634,7 @@ class FieldRegistry:
 
     # ---- Internal methods ----
 
-    def _find_field(self, name: str) -> FieldInfo:
+    def _find_field(self, name: str, *, allow_unknown: bool = True) -> FieldInfo:
         """Find a field by display name, with exact and fuzzy matching.
         Unknown fields raise by default to avoid silent mapping mistakes.
         Set ``allow_unknown_fields=True`` to keep legacy auto-registration behavior.
@@ -654,7 +654,7 @@ class FieldRegistry:
             if k.lower() == name_lower or k.strip("[]").lower() == clean_name.lower():
                 return v
 
-        if not self.allow_unknown_fields:
+        if not allow_unknown or not self.allow_unknown_fields:
             examples = ", ".join(sorted(self._fields.keys())[:10])
             if len(self._fields) > 10:
                 examples += ", ..."

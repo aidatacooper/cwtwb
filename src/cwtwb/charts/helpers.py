@@ -34,6 +34,7 @@ Key helpers:
 
 from __future__ import annotations
 
+from math import isfinite
 from typing import TYPE_CHECKING
 
 from lxml import etree
@@ -230,8 +231,21 @@ def apply_worksheet_style(
     table_formats: list[dict] | None = None,
     legend_style: dict | None = None,
     resolved_axis_style: dict | None = None,
+    animation_enabled: bool | None = None,
+    animation_duration: float | None = None,
 ) -> None:
     """Apply worksheet-level styling: background, axis/grid/border visibility."""
+
+    animation_formats = {}
+    if animation_enabled is not None:
+        if not isinstance(animation_enabled, bool):
+            raise ValueError("animation_enabled must be boolean")
+        animation_formats["animation-on"] = "ao-on" if animation_enabled else "ao-off"
+    if animation_duration is not None:
+        if (type(animation_duration) not in (int, float) or animation_duration <= 0
+                or isinstance(animation_duration, float) and not isfinite(animation_duration)):
+            raise ValueError("animation_duration must be a positive duration in seconds")
+        animation_formats["animation-duration"] = str(animation_duration)
 
     if hide_sort_controls is not None:
         if not isinstance(hide_sort_controls, bool):
@@ -270,6 +284,17 @@ def apply_worksheet_style(
         ts.set("tooltip-mode", "none")
 
     table_style = _get_or_create_table_style(table)
+
+    if animation_formats:
+        rule = table_style.find("style-rule[@element='animation']")
+        if rule is None:
+            rule = etree.SubElement(table_style, "style-rule", element="animation")
+        for attr, value in animation_formats.items():
+            for previous in rule.findall(f"format[@attr='{attr}']"):
+                rule.remove(previous)
+            etree.SubElement(rule, "format", attr=attr, value=value)
+        if editor is not None:
+            editor._ensure_manifest_entry("MarkAnimation")
 
     if background_color:
         rule = etree.SubElement(table_style, "style-rule")

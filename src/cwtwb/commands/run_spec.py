@@ -64,6 +64,8 @@ def _apply_field_properties(editor, spec: dict[str, Any]) -> list[str]:
     for item in _as_list(spec.get("field_properties")):
         if "fiscal_year_start" in item:
             messages.append(editor.set_field_fiscal_year_start(item["field"], item["fiscal_year_start"]))
+        if "image_role" in item:
+            messages.append(editor.set_field_image_role(item["field"], item["image_role"]))
     for item in _as_list(spec.get("shape_palettes")):
         messages.append(editor.set_shape_palette(**item))
     for item in _as_list(spec.get("compound_color_palettes")):
@@ -190,6 +192,10 @@ def _apply_worksheets(editor, spec: dict[str, Any]) -> list[str]:
             messages.append(editor.configure_datasource_blend(name, **blend))
         for label in _as_list(item.get("custom_labels")):
             messages.append(editor.configure_custom_label(name, **label))
+        if "title_runs" in item:
+            messages.append(editor.set_worksheet_rich_title(name, item["title_runs"]))
+        if "viz_extension" in item:
+            messages.append(editor.add_worksheet_extension(name, **item["viz_extension"]))
         for band in _as_list(item.get("reference_bands")):
             messages.append(editor.add_reference_band(name, **band))
         for band in _as_list(item.get("percentage_bands")):
@@ -218,6 +224,8 @@ def _apply_dashboards(editor, spec: dict[str, Any]) -> list[str]:
         )
         for action in _as_list(item.get("actions")):
             messages.append(editor.add_dashboard_action(dashboard_name=item["name"], **action))
+        for viewport in _as_list(item.get("map_viewports")):
+            messages.append(editor.bind_map_viewport_parameter(item["name"], **viewport))
         for extension in _as_list(item.get("extensions")):
             messages.append(editor.add_dashboard_extension(item["name"], **extension))
         for initial in _as_list(item.get("filter_action_initializations")):

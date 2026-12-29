@@ -134,3 +134,34 @@ def test_pages_shelf_forwards_through_mcp_tool(monkeypatch):
     message = tools_workbook.set_pages_shelf("Viz", ["Year Dim"])
     assert "Pages shelf" in message
     assert editor._find_worksheet("Viz").find("table/pages") is not None
+
+
+def test_dashboard_page_control_emits_shared_native_zone(tmp_path):
+    editor = _editor()
+    editor.add_worksheet("Other")
+    editor.configure_chart("Other", mark_type="Bar", rows=["Year Dim"])
+    for sheet in ("Viz", "Other"):
+        editor.set_pages_shelf(sheet, ["Year Dim"])
+    editor.add_dashboard("Dashboard", layout={"type": "vertical", "children": [
+        {"type": "worksheet", "name": "Viz"},
+        {"type": "worksheet", "name": "Other"},
+        {"type": "currpage", "worksheets": ["Viz", "Other"], "loop": True},
+    ]})
+    zone, = editor.root.xpath('./dashboards/dashboard/zones//zone[@type-v2="currpage"]')
+    assert zone.get("name") == "Viz"
+    assert zone.get("name1") == "Other"
+    assert zone.get("count") == zone.get("synchronized") == zone.get("looped") == "1"
+    editor.save(str(tmp_path / "dashboard-pages.twb"))
+    assert not validate_against_schema(editor.root).errors
+
+
+def test_invalid_dashboard_page_control_leaves_existing_dashboard_intact():
+    editor = _editor()
+    editor.add_dashboard("Dashboard", worksheet_names=["Viz"])
+    original = editor.root.find('./dashboards/dashboard[@name="Dashboard"]')
+    with pytest.raises(ValueError, match="nonempty Pages shelf"):
+        editor.add_dashboard("Dashboard", layout={"type": "vertical", "children": [
+            {"type": "worksheet", "name": "Viz"},
+            {"type": "currpage", "worksheets": ["Viz"]},
+        ]})
+    assert editor.root.find('./dashboards/dashboard[@name="Dashboard"]') is original

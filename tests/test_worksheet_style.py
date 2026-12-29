@@ -36,6 +36,47 @@ def _table_style_formats(editor: TWBEditor, ws_name: str) -> dict[tuple, str]:
     return result
 
 
+def test_animation_is_local_and_can_be_updated(tmp_path):
+    from cwtwb.validator import load_workbook_root, validate_against_schema
+
+    data = tmp_path / "animation.csv"
+    data.write_text("Period,Sales\nJan,24\nFeb,36\n", encoding="utf-8")
+    ws_editor = TWBEditor("")
+    ws_editor.set_csv_connection(str(data))
+    ws_editor.add_worksheet("Chart")
+    ws_editor.configure_chart("Chart", mark_type="Line", columns=["Period"], rows=["SUM(Sales)"])
+    ws_editor.add_worksheet("Other")
+    ws_editor.configure_chart("Other", mark_type="Text", label="SUM(Sales)")
+    ws_editor.configure_worksheet_style("Chart", animation_duration=0.5)
+    ws_editor.configure_worksheet_style("Chart", animation_duration=2)
+    ws_editor.configure_worksheet_style("Other", animation_enabled=False)
+    selector = "./table/style/style-rule[@element='animation']/format"
+    chart = ws_editor._find_worksheet("Chart")
+    other = ws_editor._find_worksheet("Other")
+    assert [dict(node.attrib) for node in chart.findall(selector)] == [{
+        "attr": "animation-duration", "value": "2",
+    }]
+    assert [dict(node.attrib) for node in other.findall(selector)] == [{
+        "attr": "animation-on", "value": "ao-off",
+    }]
+    assert ws_editor.root.find("document-format-change-manifest/MarkAnimation") is not None
+    package = tmp_path / "animation.twbx"
+    ws_editor.save(package)
+    result = validate_against_schema(load_workbook_root(package))
+    assert result.schema_available and not result.errors, result.errors
+
+
+@pytest.mark.parametrize("options", [
+    {"animation_duration": 0}, {"animation_duration": True},
+    {"animation_duration": float("nan")}, {"animation_enabled": 1},
+])
+def test_invalid_animation_does_not_change_worksheet(ws_editor, options):
+    before = _table_style_formats(ws_editor, "Chart")
+    with pytest.raises(ValueError, match="animation_"):
+        ws_editor.configure_worksheet_style("Chart", hide_axes=True, **options)
+    assert _table_style_formats(ws_editor, "Chart") == before
+
+
 # ── basic visibility toggles ─────────────────────────────────────────────────
 
 class TestHideBasicOptions:

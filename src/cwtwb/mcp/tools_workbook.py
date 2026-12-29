@@ -328,6 +328,12 @@ def set_field_geographic_role(field: str, geographic_role: str) -> str:
 
 
 @server.tool()
+def set_field_image_role(field: str, image_role: str) -> str:
+    """Set Image Role to 'url' on a string dimension, or pass an empty string to clear it."""
+    return get_editor().set_field_image_role(field, image_role)
+
+
+@server.tool()
 def set_field_aggregate_role_from(field: str, source_field: str) -> str:
     """Derive a custom geographic role for a field from another field."""
     return get_editor().set_field_aggregate_role_from(field, source_field)
@@ -375,9 +381,10 @@ def set_computed_sort(worksheet_name: str, field: str, using: str, direction: st
 
 
 @server.tool()
-def set_shape_palette(field: str, shapes: dict[str, str], palette: str = "Custom") -> str:
+def set_shape_palette(field: str, shapes: dict[str, str], palette: str = "Custom", *, null_shape: str | None = None) -> str:
     """Map categories to PNG assets. Measure Names accepts measure expressions and PNG paths or native shapes."""
-    return get_editor().set_shape_palette(field, shapes, palette=palette)
+    options = {} if null_shape is None else {"null_shape": null_shape}
+    return get_editor().set_shape_palette(field, shapes, palette=palette, **options)
 
 
 @server.tool()
@@ -625,6 +632,12 @@ def set_worksheet_caption(
 
 
 @server.tool()
+def set_worksheet_rich_title(worksheet_name: str, runs: list[dict]) -> str:
+    """Use formatted text runs or field runs for aggregates already on this worksheet."""
+    return get_editor().set_worksheet_rich_title(worksheet_name, runs)
+
+
+@server.tool()
 def set_worksheet_title(worksheet_name: str, title: str) -> str:
     """Set or clear the visible plain-text worksheet title."""
 
@@ -649,6 +662,12 @@ def configure_map_selection(
         worksheet_name, tool=tool, show_toolbar=show_toolbar,
         lock_navigation=lock_navigation,
     )
+
+
+@server.tool()
+def bind_map_viewport_parameter(dashboard_name: str, worksheet_name: str, parameter_name: str) -> str:
+    """Write a dashboard map's changing viewport to an existing spatial parameter."""
+    return get_editor().bind_map_viewport_parameter(dashboard_name, worksheet_name, parameter_name)
 
 
 @server.tool()
@@ -881,6 +900,8 @@ def configure_worksheet_style(
     size_style: dict | None = None,
     gridline_style: dict | None = None,
     hide_sort_controls: bool | None = None,
+    animation_enabled: bool | None = None,
+    animation_duration: float | None = None,
 ) -> str:
     """Apply worksheet-level styling: background color, axis/grid/border visibility.
 
@@ -925,6 +946,8 @@ def configure_worksheet_style(
         size_style=size_style,
         gridline_style=gridline_style,
         hide_sort_controls=hide_sort_controls,
+        animation_enabled=animation_enabled,
+        animation_duration=animation_duration,
     )
     return result + _skill_hint("configure_worksheet_style")
 
@@ -1098,6 +1121,14 @@ def add_dashboard(
         worksheet_names=worksheet_names,
     )
     return result + _skill_hint("add_dashboard")
+
+
+@server.tool()
+def add_worksheet_extension(
+    worksheet_name: str, manifest: dict, bindings: dict[str, list[str]], settings: dict | None = None,
+) -> str:
+    """Bind custom Viz Extension slots to fields already configured on a worksheet."""
+    return get_editor().add_worksheet_extension(worksheet_name, manifest, bindings, settings)
 
 
 @server.tool()
@@ -1738,9 +1769,15 @@ def enable_automatic_phone_layout(
     dashboard_name: str,
     worksheet_height: int = 280,
     worksheet_heights: dict[str, int | None] | None = None,
+    *, text_replacements: dict[str, str] | None = None,
+    titled_worksheets: list[str] | None = None,
 ) -> str:
     """Stack dashboard sheets on Phone with optional height overrides, null to omit."""
     options = {} if worksheet_heights is None else {"worksheet_heights": worksheet_heights}
+    if text_replacements is not None:
+        options["text_replacements"] = text_replacements
+    if titled_worksheets is not None:
+        options["titled_worksheets"] = titled_worksheets
     return get_editor().enable_automatic_phone_layout(dashboard_name, worksheet_height, **options)
 
 

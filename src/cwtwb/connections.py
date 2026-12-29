@@ -80,7 +80,6 @@ _REMOTE_TYPE_BY_DATATYPE = {
     "string": "130",
 }
 _DEBUG_REMOTE_TYPE_BY_DATATYPE = {
-    "spatial": "128",
     "boolean": "BOOL",
     "date": "DATE",
     "datetime": "DATETIME",
@@ -278,7 +277,7 @@ def _inspect_hyper_fields(filepath: str, table_name: str) -> list[dict[str, Any]
                                 role,
                                 datatype,
                             ),
-                            "semantic_role": infer_tableau_semantic_role(name),
+                            "semantic_role": "" if datatype == "spatial" else infer_tableau_semantic_role(name),
                         }
                     )
     except Exception:
@@ -348,12 +347,23 @@ def _default_aggregation(datatype: str) -> str | None:
     """Return default aggregation for a field type.
 
     - numeric (integer/real) → "Sum"
+    - spatial → "Collect"
     - date/datetime → None (no aggregation, treated as dimension)
     - other → None
     """
     if datatype in {"integer", "real"}:
         return "Sum"
+    if datatype == "spatial":
+        return "Collect"
     return None
+
+
+def _add_debug_remote_type(record: etree._Element, datatype: str) -> None:
+    debug_type = _DEBUG_REMOTE_TYPE_BY_DATATYPE.get(datatype)
+    if debug_type is not None:
+        attributes = etree.SubElement(record, "attributes")
+        debug_attr = etree.SubElement(attributes, "attribute", datatype="string", name="DebugRemoteType")
+        debug_attr.text = f'"{debug_type}"'
 
 
 def _column_values_from_rows(rows: list[list[Any]], index: int) -> list[Any]:
@@ -1122,11 +1132,7 @@ class ConnectionsMixin:
                 collation = etree.SubElement(metadata_record, "collation")
                 collation.set("flag", "1")
                 collation.set("name", "LZH_RCN_S2")
-            attributes = etree.SubElement(metadata_record, "attributes")
-            debug_attr = etree.SubElement(attributes, "attribute")
-            debug_attr.set("datatype", "string")
-            debug_attr.set("name", "DebugRemoteType")
-            debug_attr.text = f"\"{_DEBUG_REMOTE_TYPE_BY_DATATYPE[field['datatype']]}\""
+            _add_debug_remote_type(metadata_record, field["datatype"])
             if object_id:
                 etree.SubElement(metadata_record, "object-id").text = f"[{object_id}]"
 
@@ -1430,11 +1436,7 @@ class ConnectionsMixin:
                     collation = etree.SubElement(metadata_record, "collation")
                     collation.set("flag", "1")
                     collation.set("name", "LZH_RCN_S2")
-                attributes = etree.SubElement(metadata_record, "attributes")
-                debug_attr = etree.SubElement(attributes, "attribute")
-                debug_attr.set("datatype", "string")
-                debug_attr.set("name", "DebugRemoteType")
-                debug_attr.text = f"\"{_DEBUG_REMOTE_TYPE_BY_DATATYPE[field['datatype']]}\""
+                _add_debug_remote_type(metadata_record, field["datatype"])
                 etree.SubElement(metadata_record, "object-id").text = f"[{table_object_id}]"
 
                 if field["is_primary"] or field["is_shared"]:

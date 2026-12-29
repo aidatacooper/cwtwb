@@ -30,7 +30,8 @@ def copy_default_device_layout(editor, dashboard_name, device_name="Phone"):
 
 
 def enable_automatic_phone_layout(
-    editor, dashboard_name, worksheet_height=280, worksheet_heights=None
+    editor, dashboard_name, worksheet_height=280, worksheet_heights=None, *,
+    text_replacements=None, titled_worksheets=None
 ):
     """Stack dashboard leaves. A null height omits only that worksheet on Phone."""
     if (
@@ -67,6 +68,18 @@ def enable_automatic_phone_layout(
         ):
             raise ValueError("Each worksheet height must be a positive integer or None")
 
+    if text_replacements is not None and (
+        not isinstance(text_replacements, dict)
+        or not all(isinstance(k, str) and isinstance(v, str) for k, v in text_replacements.items())
+    ):
+        raise ValueError("text_replacements requires string keys and values")
+    if titled_worksheets is not None and (
+        not isinstance(titled_worksheets, list) or not all(isinstance(n, str) for n in titled_worksheets)
+    ):
+        raise ValueError("titled_worksheets must be a list of worksheet names")
+    replacements = text_replacements or {}
+    titles = set(titled_worksheets or ())
+    matched_text, matched_titles = set(), set()
     children = []
     for original in leaves:
         clone = copy.deepcopy(original)
@@ -74,11 +87,21 @@ def enable_automatic_phone_layout(
             height = overrides.get(clone.get("name"), worksheet_height)
             if height is None:
                 continue
+            if clone.get("name") in titles:
+                clone.attrib.pop("show-title", None)
+                matched_titles.add(clone.get("name"))
         else:
+            if clone.get("type-v2", clone.get("type")) == "text":
+                runs = clone.findall("formatted-text/run")
+                if len(runs) == 1 and runs[0].text in replacements:
+                    matched_text.add(runs[0].text)
+                    runs[0].text = replacements[runs[0].text]
             height = max(24, round(default_height * int(clone.get("h", 0)) / 100000))
         clone.set("fixed-size", str(height))
         clone.set("is-fixed", "true")
         children.append((clone, height))
+    if missing := (titles - matched_titles) | (replacements.keys() - matched_text):
+        raise ValueError(f"Phone overrides match no default object: {sorted(missing)}")
     if not children:
         raise ValueError("At least one object must remain on the phone layout")
     height = sum(size for _, size in children) + 16
