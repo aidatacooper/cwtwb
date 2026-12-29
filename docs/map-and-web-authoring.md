@@ -4,7 +4,7 @@ These public Python and MCP capabilities are available since `0.29.0a3`.
 Install the alpha explicitly:
 
 ```bash
-python -m pip install --upgrade cwtwb==0.29.0a4
+python -m pip install --upgrade cwtwb==0.29.0a5
 ```
 
 ## Drive Time map tool

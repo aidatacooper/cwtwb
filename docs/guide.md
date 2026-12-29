@@ -6,10 +6,10 @@ This page collects the detailed documentation that does not belong in the README
 
 ### From two CSV rows to an editable workbook
 
-Use a fresh virtual environment with Python 3.12 and Git. This pins the source used for the WOW benchmark. Run the example in an empty folder because it writes `orders.csv` and `orders.twb`.
+Use a fresh Python 3.12 virtual environment. Run the example in an empty folder because it writes `orders.csv` and `orders.twb`.
 
 ```sh
-python -m pip install "git+https://github.com/aidatacooper/cwtwb.git@e4328dee326d842ef9b12fc2f1a0f682ad97578f"
+python -m pip install --upgrade cwtwb==0.29.0a5
 ```
 
 ```python

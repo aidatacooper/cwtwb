@@ -6,10 +6,10 @@
 
 ### 用两行 CSV 数据生成可编辑的工作簿
 
-使用 Python 3.12 新建虚拟环境并安装 Git。下面的命令锁定 WOW 基准库使用的源码提交。请在空目录运行，示例会写入 `orders.csv` 和 `orders.twb`。
+使用 Python 3.12 新建虚拟环境。请在空目录运行示例，它会写入 `orders.csv` 和 `orders.twb`。
 
 ```sh
-python -m pip install "git+https://github.com/aidatacooper/cwtwb.git@e4328dee326d842ef9b12fc2f1a0f682ad97578f"
+python -m pip install --upgrade cwtwb==0.29.0a5
 ```
 
 ```python

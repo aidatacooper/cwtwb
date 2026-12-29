@@ -10,7 +10,7 @@
   <img src="https://raw.githubusercontent.com/aidatacooper/cwtwb/main/docs/assets/readme/hero.png" alt="cwtwb hero image" width="1200" />
 </p>
 
-[中文](README.zh-CN.md) · [Run the CSV example](docs/guide.md#python-api) · [133 worked examples](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133) · [Changelog](CHANGELOG.md#unreleased)
+[中文](https://github.com/aidatacooper/cwtwb/blob/v0.29.0a5/README.zh-CN.md) · [Run the CSV example](https://github.com/aidatacooper/cwtwb/blob/v0.29.0a5/docs/guide.md#python-api) · [133 worked examples](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133) · [Changelog](https://github.com/aidatacooper/cwtwb/blob/v0.29.0a5/CHANGELOG.md)
 
 **cwtwb** turns data and chart specifications into native `.twb` and `.twbx` files. Build worksheets, connect dashboard actions and validate the saved workbook from a script or AI agent.
 
@@ -18,7 +18,7 @@
 
 | Task | Workout Wednesday source |
 | --- | --- |
-| Select a customer and compare order sales and profit | [Runnable Python example](examples/scripts/customer_orders.py) |
+| Select a customer and compare order sales and profit | [Runnable Python example](https://github.com/aidatacooper/cwtwb/blob/v0.29.0a5/examples/scripts/customer_orders.py) |
 | Inspect products bought together | [2018-W14](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133/cases/2018-W14) |
 | Connect a calendar to regional sales | [2019-W02](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133/cases/2019-W02) |
 | Navigate between trend and radar views | [2019-W07](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/wow-133/cases/2019-W07) |
@@ -26,7 +26,7 @@
 
 All **133** cases rebuilt locally and passed their Python checks. The separate Desktop and Cloud review accepted **130** and excluded **3** for platform requirements. Each case includes a builder, a verifier and input hashes. Bring your own authorized data for replay.
 
-For the latest tooltip, layout and map controls, use the [tested source revision](docs/guide.md#python-api). The install section below also covers earlier releases.
+The [351-case rebuild ledger](https://github.com/aidatacooper/wow-tableau-problem-solving/tree/main/benchmarks/modernized/history) records the scripts, verification methods and SDK revision used for historical solutions.
 
 ### Design Workflow Reference
 
@@ -56,23 +56,21 @@ The `cw` in `cwtwb` comes from `Cooper Wenhua`.
 
 [![Star History Chart](https://api.star-history.com/svg?repos=aidatacooper/cwtwb&type=Date)](https://star-history.com/#aidatacooper/cwtwb&Date)
 
-[Try the example workflow](examples/scripts/demo_all_supported_charts.py) · [Read the guide](https://github.com/aidatacooper/cwtwb/blob/main/docs/guide.md)
+[Try the example workflow](https://github.com/aidatacooper/cwtwb/blob/v0.29.0a5/examples/scripts/demo_all_supported_charts.py) · [Read the guide](https://github.com/aidatacooper/cwtwb/blob/main/docs/guide.md)
 
 ## Quick Start
 
 ### Install
 
-Alpha **0.29.0a4** fixes the missing `PatternedLineMarks` declaration for
-patterned line styles, which could prevent Tableau Desktop from opening a
-generated workbook. Layered tooltips also retain measures used by another
-pane's axis. It retains Drive Time map-tool configuration, independent
-map-layer data sources, and named embedded Web Page targets from 0.29.0a3.
-See [the feature guide](https://github.com/aidatacooper/cwtwb/blob/main/docs/map-and-web-authoring.md)
-and [changelog](https://github.com/aidatacooper/cwtwb/blob/main/CHANGELOG.md).
+Alpha **0.29.0a5** supports shared date and numeric reference lines,
+parameter-driven axis limits, native Excel unions and Hyper range joins.
+Order paths on maps, save dashboard selections and add image, PDF and
+PowerPoint export buttons. See the [workbook examples](https://github.com/aidatacooper/cwtwb/blob/v0.29.0a5/docs/workbook-controls.md)
+and [changelog](https://github.com/aidatacooper/cwtwb/blob/v0.29.0a5/CHANGELOG.md).
 
 ```bash
-pip install --upgrade cwtwb==0.29.0a4
-uvx --from cwtwb==0.29.0a4 cwtwb
+python -m pip install --upgrade cwtwb==0.29.0a5
+uvx --from cwtwb==0.29.0a5 cwtwb
 ```
 
 To use the stable channel instead:
@@ -84,13 +82,13 @@ pip install cwtwb
 If you want the bundled Hyper-backed example too:
 
 ```bash
-pip install "cwtwb[examples]"
+python -m pip install --upgrade "cwtwb[examples]==0.29.0a5"
 ```
 
 If you want cloud validation (upload to Tableau Cloud/Server):
 
 ```bash
-pip install "cwtwb[validate]"
+python -m pip install --upgrade "cwtwb[validate]==0.29.0a5"
 ```
 
 ### Run As An MCP Server
@@ -283,19 +281,18 @@ Use `validate_formula=False` only when targeting a newer Tableau function that
 is not yet in the packaged catalog. Existing workbooks can be reviewed with
 `audit_calculated_fields()`. Repairs are separate and default to `dry_run=True`.
 
-## New on the main branch
+## New in 0.29.0a5
 
-[Draw a shared date reference line](docs/workbook-controls.md#shared-date-lines) across multiple chart layers with one call.
+[Draw a shared date reference line](https://github.com/aidatacooper/cwtwb/blob/v0.29.0a5/docs/workbook-controls.md#shared-date-lines) across multiple chart layers with one call.
 
-Use a [parameter to zoom an axis](docs/parameter-and-table-controls.md#set-the-visible-range-of-a-quantitative-axis)
-or [save selected marks and add export buttons](docs/workbook-controls.md#dashboard-starting-state-and-downloads).
+Use a [parameter to zoom an axis](https://github.com/aidatacooper/cwtwb/blob/v0.29.0a5/docs/parameter-and-table-controls.md#set-the-visible-range-of-a-quantitative-axis)
+or [save selected marks and add export buttons](https://github.com/aidatacooper/cwtwb/blob/v0.29.0a5/docs/workbook-controls.md#dashboard-starting-state-and-downloads).
 Spatial actions can collect selected shapes, and diverging color scales can use independent bounds.
 
-[Workbook controls and runnable examples](docs/workbook-controls.md) cover dynamic
+[Workbook controls and runnable examples](https://github.com/aidatacooper/cwtwb/blob/v0.29.0a5/docs/workbook-controls.md) cover dynamic
 parameters, interval joins, map viewport actions, worksheet extensions and
 phone-specific layouts. The editor now validates parameter references and
-preserves prior tooltip content when a replacement fails. Install from this
-revision for these changes. The published alpha below has a different feature set.
+preserves prior tooltip content when a replacement fails.
 
 ## Highlights
 

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0a5] - 2026-12-29
+
+### Added
+
+- Draw a constant line at an ISO date on a continuous date axis, or share
+  one numeric or date reference line across the layers of a worksheet.
+- Combine matching Excel worksheets with a native union and keep the source
+  sheet name available to calculations.
+
 ### Workbook authoring
 
 - Bind path order on native line and polygon map layers.
@@ -21,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Join two Hyper tables with several comparisons and explicit null handling. Reject unknown relationship operators and invalid control references.
 - Preserve tooltip state on failed replacement, maintain subtotal bindings, keep box plot mark detail and distinguish blank filter members from empty selections.
 
-### Added
+### Worksheet and dashboard support
 
 - Native worksheet captions, field label styles, computed sorts, area annotations,
   shared filters and custom tooltip runs in the editor and workbook MCP tools.
